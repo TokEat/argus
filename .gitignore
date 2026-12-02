@@ -4,22 +4,24 @@
 *.dll
 *.so
 *.dylib
-*.html
-bin/
+/*.html
+/bin/
 bin-*
 scanner/agent
 server/argus-server
 **/.gocache/
 
 # Output files
-datas/
+/datas/
 *.log
 
 # IDEs
 .idea/
 .claude/
 .vscode/
-config/
+/config/
+/server/config/
+/scanner/config/
 !server-ui/src/pages/config/
 !scanner/common/config/
 scanner/common/config/*
@@ -29,6 +31,8 @@ scanner/common/config/*
 !scanner/common/config/socket.yaml
 !scanner/common/config/api-config.yaml
 !scanner/common/config/subdomains.txt
+!scanner/common/config/active-fingerprints/
+!scanner/common/config/active-fingerprints/**
 !scanner/common/config/pocs/
 !scanner/common/config/pocs/**
 !scanner/common/config/dict/
@@ -44,19 +48,21 @@ vendor/
 
 # UI
 
-release/
-data/
-runtime/
+/release/
+/server/release/
+/data/
+/server/data/
+/runtime/
 **/node_modules
 
 **/dist
-bak/
+/bak/
 *.tar.gz
 *.db
 server/build_seed_db
 
 # 测试
-test/
+/test/
 !server-ui/src/test/
 test-env
 

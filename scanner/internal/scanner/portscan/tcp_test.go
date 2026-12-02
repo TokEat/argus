@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"net"
 	"reflect"
+	"runtime"
 	"sort"
+	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -61,6 +64,21 @@ func TestScanTCPBoundedQueueLargeCrossProduct(t *testing.T) {
 	if ips[1] != "127.0.0.1" {
 		t.Fatalf("fixture should include 127.0.0.1, got %s", ips[1])
 	}
+	if runtime.GOOS != "linux" {
+		// macOS/Windows loopback interfaces only bind 127.0.0.1 by default, so
+		// unconfigured 127.0.0.0/8 addresses drop SYNs until timeout instead of
+		// returning immediate RST like Linux lo. Keep real socket dialing on
+		// 127.0.0.1 while failing fast with ECONNREFUSED on synthetic 127.x peers.
+		origDial := tcpDialWithTimeout
+		tcpDialWithTimeout = func(network, address string, timeout time.Duration) (net.Conn, error) {
+			if strings.HasPrefix(address, "127.0.0.1:") {
+				return origDial(network, address, timeout)
+			}
+			return nil, syscall.ECONNREFUSED
+		}
+		t.Cleanup(func() { tcpDialWithTimeout = origDial })
+	}
+
 	ports := fmt.Sprintf("47813-47836,%d", openPort)
 	var units int64
 	got := ScanTCP(ips, ports, 2, 64, 300, false, false, 0, func(ddout.OutputMessage) {}, func() { atomic.AddInt64(&units, 1) })
