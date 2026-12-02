@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/TokEat/argus/server/internal/db"
-	pb "github.com/TokEat/argus/shared/proto/go/scan"
 )
 
 const generalPOCWorkflowPrefix = "General-Poc-"
@@ -1038,41 +1037,24 @@ func (t *RunSandboxDebugTool) Execute(ctx context.Context, input json.RawMessage
 		return nil, err
 	}
 
-	var node db.Node
-	if err := scopedNodeQuery(t.TenantID).Where("agent_id = ? AND status = ?", args.AgentID, "Alive").First(&node).Error; err != nil {
-		return nil, fmt.Errorf("agent is not alive in this tenant")
-	}
-	if !isDebugCapableAgent(node.Version) {
-		return nil, fmt.Errorf("agent does not support poc debug; please upgrade agent")
-	}
-	if !routerRuntime().NotifyHub.IsAgentOnline(args.AgentID) {
-		return nil, fmt.Errorf("agent subscribe stream is offline")
+	if _, err := validateOnlineDebugNode(t.TenantID, args.AgentID, func(node db.Node) error {
+		if !isDebugCapableAgent(node.Version) {
+			return errString("agent does not support poc debug; please upgrade agent")
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
-	resultChan := make(chan map[string]interface{}, 10)
-	// 启动沙箱会话 (借用现有的 debug.go 逻辑)
-	session, ok := pocDebugSessions.start(t.TenantID, args.AgentID, 30*time.Second, resultChan)
-	if !ok {
-		return nil, fmt.Errorf("agent already has a running debug session")
+	session, resultChan, _, err := startTrackedDebugSession(t.TenantID, args.AgentID, "start_debug", args.PocContent, args.TargetURL, args.Proxy, 30, 10)
+	if err != nil {
+		return nil, err
 	}
 	defer pocDebugSessions.finish(session.SessionID)
 
-	cmd := &pb.DebugCommand{
-		Action:     "start_debug",
-		SessionId:  session.SessionID,
-		TenantId:   t.TenantID,
-		PocContent: args.PocContent,
-		TargetUrl:  args.TargetURL,
-		Proxy:      args.Proxy,
-		TimeoutSec: 30,
-	}
-
-	if err := routerRuntime().NotifyHub.SendDebugCommand(args.AgentID, cmd); err != nil {
-		return nil, fmt.Errorf("failed to send debug command to agent")
-	}
-
 	// 等待完成
-	timeout := time.After(35 * time.Second)
+	timer := time.NewTimer(35 * time.Second)
+	defer timer.Stop()
 	var latestResult map[string]interface{}
 	var completeEvent map[string]interface{}
 
@@ -1085,9 +1067,11 @@ func (t *RunSandboxDebugTool) Execute(ctx context.Context, input json.RawMessage
 				completeEvent = msg
 				goto Done
 			}
-		case <-timeout:
+		case <-timer.C:
+			abortDebugSession(session)
 			return nil, fmt.Errorf("sandbox execution timeout after 35s")
 		case <-ctx.Done():
+			abortDebugSession(session)
 			return nil, fmt.Errorf("context cancelled")
 		}
 	}

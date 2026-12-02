@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/TokEat/argus/server/internal/db"
-	pb "github.com/TokEat/argus/shared/proto/go/scan"
 	"github.com/gin-gonic/gin"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
@@ -415,26 +413,12 @@ func saveMCPYAMLDraft(arsenal *db.Arsenal, content, ruleType string) (gin.H, err
 	if len(out) > 0 && out[len(out)-1] != '\n' {
 		out = append(out, '\n')
 	}
-	arsenal.PreviousContent = arsenal.Content
-	arsenal.PreviousHash = arsenal.Hash
-	arsenal.Content = string(out)
-	arsenal.Hash = fmt.Sprintf("%x", md5.Sum(out))
-	arsenal.State = "Draft"
-	if arsenal.Version <= 0 {
-		arsenal.Version = 1
-	} else {
-		arsenal.Version++
-	}
-	if arsenal.ID == "" {
-		arsenal.ID = db.BuildTenantArsenalID(arsenal.TenantID, arsenal.Type, arsenal.FileName)
-	}
-	if err := db.DB.Save(arsenal).Error; err != nil {
+	saved, approvedChanged, err := saveTenantArsenalDraft(arsenal.TenantID, arsenal.Type, arsenal.FileName, string(out), "")
+	if err != nil {
 		return nil, err
 	}
-	if err := db.SyncRuleCatalogFromArsenal(); err != nil {
-		return nil, err
-	}
-	return gin.H{
+	*arsenal = saved
+	resp := gin.H{
 		"status":         "saved",
 		"rule_type":      ruleType,
 		"artifact_id":    arsenal.ID,
@@ -444,7 +428,11 @@ func saveMCPYAMLDraft(arsenal *db.Arsenal, content, ruleType string) (gin.H, err
 		"hash":           arsenal.Hash,
 		"version":        arsenal.Version,
 		"content_length": len(arsenal.Content),
-	}, nil
+	}
+	if approvedChanged {
+		resp["rule_version"] = BumpRuleVersion()
+	}
+	return resp, nil
 }
 
 func mcpRulePublish(c *gin.Context, tenantID string, req mcpRuleApplyRequest) {
@@ -481,38 +469,11 @@ func mcpPublishArsenal(c *gin.Context, tenantID, typ, fileName, expectedArtifact
 	if !mcpDraftGuardMatches(c, *arsenal, expectedHash, expectedVersion) {
 		return
 	}
-	if typ == "poc" {
-		candidate := *arsenal
-		candidate.State = "Approved"
-		if err := db.ValidateRuleCatalogCandidate(candidate); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-	}
-	arsenal.State = "Approved"
-	persistApproval := func(tx *gorm.DB) error {
-		if err := tx.Model(&db.Arsenal{}).Where("tenant_id = ? AND type IN ? AND file_name = ?", tenantID, db.ArsenalTypeAliases(typ), fileName).Update("state", "Approved").Error; err != nil {
-			return err
-		}
-		return createArsenalEvent(tx, *arsenal, "published", c.GetString("user_id"), "", nil)
-	}
-	var approvalErr error
-	if typ == "active_fingerprint" {
-		approvalErr = db.ApplyRuleCatalogCandidate(*arsenal, persistApproval)
-	} else {
-		approvalErr = db.DB.Transaction(persistApproval)
-	}
-	if approvalErr != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": approvalErr.Error()})
+	ruleVersion, err := approveTenantArsenal(arsenal, c.GetString("user_id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if typ != "active_fingerprint" {
-		if err := db.SyncRuleCatalogFromArsenal(); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	}
-	ruleVersion := BumpRuleVersion()
 	c.JSON(http.StatusOK, gin.H{"status": "approved", "rule_type": publicMCPRuleType(typ), "file_name": fileName, "hash": expectedHash, "version": expectedVersion, "rule_version": ruleVersion, "mcp_guidance": mcpPublishGuidance(publicMCPRuleType(typ))})
 }
 
@@ -537,21 +498,12 @@ func mcpRuleDeprecate(c *gin.Context, tenantID string, req mcpRuleApplyRequest) 
 	if !mcpArtifactGuardMatches(c, *arsenal, req.ArtifactID) {
 		return
 	}
-	arsenal.State = "Deprecated"
-	if err := db.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(arsenal).Update("state", "Deprecated").Error; err != nil {
-			return err
-		}
-		return createArsenalEvent(tx, *arsenal, "deprecated", c.GetString("user_id"), "", nil)
-	}); err != nil {
+	ruleVersion, err := deprecateTenantArsenal(arsenal, c.GetString("user_id"), true)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	if err := db.SyncRuleCatalogFromArsenal(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"status": "deprecated", "rule_type": publicMCPRuleType(typ), "file_name": arsenal.FileName, "hash": arsenal.Hash, "version": arsenal.Version, "rule_version": BumpRuleVersion()})
+	c.JSON(http.StatusOK, gin.H{"status": "deprecated", "rule_type": publicMCPRuleType(typ), "file_name": arsenal.FileName, "hash": arsenal.Hash, "version": arsenal.Version, "rule_version": ruleVersion})
 }
 
 func mcpRuleRollback(c *gin.Context, tenantID string, req mcpRuleApplyRequest) {
@@ -1029,30 +981,18 @@ func mcpRuleDebugFingerprint(c *gin.Context, req mcpRuleDebugRequest) {
 		payload["custom_poc_content"] = req.PocContent
 	}
 	payloadJSON, _ := json.Marshal(payload)
-	resultChan := make(chan map[string]interface{}, 32)
-	session, ok := pocDebugSessions.start(tenantID, req.AgentID, time.Duration(timeoutSec)*time.Second, resultChan)
-	if !ok {
-		c.JSON(http.StatusConflict, gin.H{"error": "agent already has a running debug session"})
+	session, resultChan, status, err := startTrackedDebugSession(tenantID, req.AgentID, "start_fingerprint_debug", string(payloadJSON), req.TargetURL, req.Proxy, timeoutSec, 32)
+	if err != nil {
+		if status == http.StatusServiceUnavailable {
+			c.JSON(status, gin.H{"error": "failed to send fingerprint debug command to agent"})
+			return
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
-	cmd := &pb.DebugCommand{
-		Action:     "start_fingerprint_debug",
-		SessionId:  session.SessionID,
-		TenantId:   tenantID,
-		PocContent: string(payloadJSON),
-		TargetUrl:  req.TargetURL,
-		Proxy:      req.Proxy,
-		TimeoutSec: timeoutSec,
-	}
-	if err := routerRuntime().NotifyHub.SendDebugCommand(req.AgentID, cmd); err != nil {
-		pocDebugSessions.finish(session.SessionID)
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to send fingerprint debug command to agent"})
-		return
-	}
-	go expireDebugSession(session)
 	waited, err := waitMCPDebugTranscript(resultChan, time.Duration(timeoutSec+15)*time.Second)
 	if err != nil {
-		pocDebugSessions.finish(session.SessionID)
+		abortDebugSession(session)
 		c.JSON(http.StatusGatewayTimeout, gin.H{"error": err.Error()})
 		return
 	}
@@ -1065,17 +1005,13 @@ func mcpRuleDebugFingerprint(c *gin.Context, req mcpRuleDebugRequest) {
 }
 
 func mcpValidateFingerprintDebugAgent(c *gin.Context, tenantID, agentID string) bool {
-	var node db.Node
-	if err := scopedNodeQuery(tenantID).Where("agent_id = ? AND status = ?", agentID, "Alive").First(&node).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "agent is not alive in this tenant"})
-		return false
-	}
-	if !isFingerprintDebugCapableAgent(node.Version) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "agent does not support fingerprint debug; please upgrade agent to v2.3.0+"})
-		return false
-	}
-	if !routerRuntime().NotifyHub.IsAgentOnline(agentID) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent subscribe stream is offline"})
+	if status, err := validateOnlineDebugNode(tenantID, agentID, func(node db.Node) error {
+		if !isFingerprintDebugCapableAgent(node.Version) {
+			return errString("agent does not support fingerprint debug; please upgrade agent to v2.3.0+")
+		}
+		return nil
+	}); err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
 		return false
 	}
 	return true

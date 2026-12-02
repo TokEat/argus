@@ -17,6 +17,10 @@ func init() {
 	cloud.RegisterProviderFactory("aliyun", func(akID, akSecret, region string) (cloud.CloudProvider, error) {
 		return NewECSProvider(akID, akSecret, region)
 	})
+	cloud.RegisterCatalogFactory("aliyun", func(akID, akSecret, region string) (cloud.CatalogProvider, error) {
+		return NewECSProvider(akID, akSecret, region)
+	})
+	cloud.RegisterPermissionChecker("aliyun", CheckPermissions)
 }
 
 type ECSProvider struct {
@@ -50,11 +54,7 @@ func NewECSProvider(accessKeyId, accessKeySecret, regionId string) (*ECSProvider
 }
 
 // RegionInfo 可用地域信息
-type RegionInfo struct {
-	RegionID  string `json:"region_id"`
-	LocalName string `json:"local_name"`
-	Endpoint  string `json:"endpoint"`
-}
+type RegionInfo = cloud.RegionInfo
 
 // DiscoverRegions 查询阿里云所有可用 Region
 func (p *ECSProvider) DiscoverRegions() ([]RegionInfo, error) {
@@ -832,15 +832,7 @@ func (p *ECSProvider) ListInstances(tags map[string]string) ([]*cloud.Instance, 
 }
 
 // PriceInfo 实例价格查询结果
-type PriceInfo struct {
-	InstancePrice  float64 `json:"instance_price"`  // 实例小时价（元/h）
-	BandwidthPrice float64 `json:"bandwidth_price"` // 带宽小时价（元/h）
-	TotalHourly    float64 `json:"total_hourly"`    // 合计小时价
-	Currency       string  `json:"currency"`        // 货币单位
-	SpotPrice      float64 `json:"spot_price"`      // 竞价实例价格（仅 Spot 模式有值）
-	SpotDiscount   float64 `json:"spot_discount"`   // 竞价折扣率 (0-100%)
-	PriceUnit      string  `json:"price_unit"`      // "Hour"
-}
+type PriceInfo = cloud.PriceInfo
 
 // QueryPrice 查询实例规格的按量付费价格
 func (p *ECSProvider) QueryPrice(instanceType, spotStrategy string) (*PriceInfo, error) {

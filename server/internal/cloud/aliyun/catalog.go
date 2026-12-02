@@ -3,18 +3,13 @@ package aliyun
 import (
 	"fmt"
 
+	"github.com/TokEat/argus/server/internal/cloud"
 	ecs "github.com/alibabacloud-go/ecs-20140526/v4/client"
 	"github.com/alibabacloud-go/tea/tea"
 )
 
 // AvailableInstanceType 可用实例规格（含库存状态）
-type AvailableInstanceType struct {
-	ID       string  `json:"id"`        // ecs.c7.large
-	CPU      int     `json:"cpu"`       // vCPU 核数
-	MemoryGB float64 `json:"memory_gb"` // 内存 GB
-	Family   string  `json:"family"`    // ecs.c7
-	Status   string  `json:"status"`    // WithStock / ClosedWithStock
-}
+type AvailableInstanceType = cloud.AvailableInstanceType
 
 // QueryAvailableInstanceTypes 查询当前地域下有库存的实例规格列表
 func (p *ECSProvider) QueryAvailableInstanceTypes(spotStrategy string) ([]AvailableInstanceType, error) {

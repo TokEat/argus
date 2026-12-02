@@ -18,7 +18,7 @@ func TestRiskValidationIdempotencyReplayConflictAndSafeModel(t *testing.T) {
 	}
 	draft := riskValidationExecutionIdempotencyDraft()
 	first, err := RecordRiskValidationIdempotencyTx(store, draft)
-	if err != nil || first.Replayed || first.Record.IdempotencyKeyHash == draft.IdempotencyKey || !validRiskValidationExecutionIdempotencyHash(first.Record.IdempotencyKeyHash) {
+	if err != nil || first.Replayed || first.Record.IdempotencyKeyHash == draft.IdempotencyKey || !ValidSHA256Hex(first.Record.IdempotencyKeyHash) {
 		t.Fatalf("first=%#v err=%v", first, err)
 	}
 	replayed, err := RecordRiskValidationIdempotencyTx(store, draft)

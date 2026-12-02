@@ -1,8 +1,6 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -52,26 +50,11 @@ type taskCreateResponseInput struct {
 }
 
 func parseTaskCreateIdempotencyKey(header http.Header) (string, bool, error) {
-	values := header.Values("Idempotency-Key")
-	if len(values) == 0 {
-		return "", false, nil
-	}
-	if len(values) != 1 || !validTaskCreateIdempotencyKey(values[0]) {
-		return "", true, errInvalidTaskCreateIdempotencyKey
-	}
-	return values[0], true, nil
+	return parseIdempotencyKeyHeader(header, errInvalidTaskCreateIdempotencyKey)
 }
 
 func validTaskCreateIdempotencyKey(value string) bool {
-	if len(value) < 1 || len(value) > 128 {
-		return false
-	}
-	for _, r := range value {
-		if r < 0x21 || r > 0x7e {
-			return false
-		}
-	}
-	return true
+	return db.ValidIdempotencyKey(value)
 }
 
 func buildTaskCreateRequestHash(input canonicalTaskCreateRequest) (string, error) {
@@ -80,12 +63,7 @@ func buildTaskCreateRequestHash(input canonicalTaskCreateRequest) (string, error
 	input.Targets = append([]string(nil), input.Targets...)
 	sort.Strings(input.Targets)
 	input.SkippedTargets = canonicalTaskCreateSkippedTargets(input.SkippedTargets)
-	encoded, err := json.Marshal(input)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
+	return hashCanonicalJSON(input)
 }
 
 func canonicalTaskCreateSkippedTargets(items []invalidTarget) []invalidTarget {
@@ -125,11 +103,7 @@ func canonicalTaskCreateSelectorRules(rules db.AgentSelectorRules) string {
 }
 
 func decodeTaskCreationAttemptIDs(record db.TaskCreationIdempotency) ([]string, error) {
-	var attemptIDs []string
-	if err := json.Unmarshal([]byte(record.AttemptIDs), &attemptIDs); err != nil {
-		return nil, err
-	}
-	return attemptIDs, nil
+	return decodeJSONStringSlice(record.AttemptIDs)
 }
 
 func taskCreationReplayDispatchCounts(tx *gorm.DB, record db.TaskCreationIdempotency) (int, int, error) {

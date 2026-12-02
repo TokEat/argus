@@ -19,9 +19,8 @@ server-ui/src/pages/config/ExploitConfig.tsx 809
 server-ui/src/pages/config/PocConfig.tsx 728
 server-ui/src/services/api.ts 1511
 server-ui/src/services/typings.d.ts 1682
-server/internal/api/ai_tools.go 1118
-server/internal/api/handler_mcp.go 801
-server/internal/api/handler_mcp_rule.go 1283
+server/internal/api/ai_tools.go 1102
+server/internal/api/handler_mcp_rule.go 1219
 server/internal/api/handler_mcp_test.go 882
 server/internal/api/handler_results.go 1120
 server/internal/api/handler_tasks.go 880
@@ -29,8 +28,7 @@ server/internal/api/risk_validation_preview.go 875
 server/internal/api/router_test.go 2738
 server/internal/api/scan_stage_orchestrator_test.go 881
 server/internal/api/task_input.go 862
-server/internal/api/task_lifecycle.go 1186
-server/internal/cloud/aliyun/ecs.go 941
+server/internal/cloud/aliyun/ecs.go 933
 server/internal/db/db.go 1485
 server/internal/db/rule_catalog.go 1361
 server/internal/db/task_lifecycle_test.go 871

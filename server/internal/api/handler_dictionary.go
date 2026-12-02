@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/md5"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -22,9 +21,10 @@ type WorkflowEntry struct {
 
 // WorkflowItem 是传递给前端进行编辑的完整实体结构
 type WorkflowItem struct {
-	Product string   `json:"product"`
-	Type    []string `json:"type"`
-	Pocs    []string `json:"pocs"`
+	Product   string   `json:"product"`
+	Type      []string `json:"type"`
+	Pocs      []string `json:"pocs"`
+	RiskLevel string   `json:"risk_level,omitempty"`
 }
 
 func syncRuleCatalogAndBumpVersion() (string, error) {
@@ -53,31 +53,8 @@ func fetchAndParseWorkflow(tenantID string) (map[string]WorkflowEntry, *db.Arsen
 }
 
 // saveWorkflow 序列化数据并覆盖保存回数据库
-func saveWorkflow(data map[string]WorkflowEntry, arsenal *db.Arsenal) error {
-	out, err := yaml.Marshal(data)
-	if err != nil {
-		return err
-	}
-
-	contentStr := string(out)
-	hash := fmt.Sprintf("%x", md5.Sum(out))
-
-	candidate := *arsenal
-	candidate.Content = contentStr
-	candidate.Hash = hash
-	candidate.Version++
-	if err := db.ValidateRuleCatalogCandidate(candidate); err != nil {
-		return err
-	}
-
-	arsenal.Content = contentStr
-	arsenal.Hash = hash
-	arsenal.Version++
-	if err := db.DB.Save(arsenal).Error; err != nil {
-		return err
-	}
-	_, err = syncRuleCatalogAndBumpVersion()
-	return err
+func saveWorkflow(data map[string]WorkflowEntry, arsenal *db.Arsenal, actorID string) error {
+	return saveTenantDictionaryYAML(data, arsenal, actorID)
 }
 
 func getWorkflowDict(c *gin.Context) {
@@ -95,9 +72,10 @@ func getWorkflowDict(c *gin.Context) {
 	results := make([]WorkflowItem, 0, len(data))
 	for k, v := range data {
 		results = append(results, WorkflowItem{
-			Product: k,
-			Type:    v.Type,
-			Pocs:    v.Pocs,
+			Product:   k,
+			Type:      v.Type,
+			Pocs:      v.Pocs,
+			RiskLevel: v.RiskLevel,
 		})
 	}
 
@@ -240,11 +218,12 @@ func addWorkflowDict(c *gin.Context) {
 	}
 
 	data[req.Product] = WorkflowEntry{
-		Type: req.Type,
-		Pocs: req.Pocs,
+		Type:      req.Type,
+		Pocs:      req.Pocs,
+		RiskLevel: strings.TrimSpace(req.RiskLevel),
 	}
 
-	if err := saveWorkflow(data, arsenal); err != nil {
+	if err := saveWorkflow(data, arsenal, currentUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -266,7 +245,8 @@ func updateWorkflowDict(c *gin.Context) {
 		return
 	}
 
-	if _, exists := data[product]; !exists {
+	prev, exists := data[product]
+	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Product not found"})
 		return
 	}
@@ -283,12 +263,17 @@ func updateWorkflowDict(c *gin.Context) {
 		product = req.Product
 	}
 
+	riskLevel := strings.TrimSpace(req.RiskLevel)
+	if riskLevel == "" {
+		riskLevel = prev.RiskLevel
+	}
 	data[product] = WorkflowEntry{
-		Type: req.Type,
-		Pocs: req.Pocs,
+		Type:      req.Type,
+		Pocs:      req.Pocs,
+		RiskLevel: riskLevel,
 	}
 
-	if err := saveWorkflow(data, arsenal); err != nil {
+	if err := saveWorkflow(data, arsenal, currentUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -312,7 +297,7 @@ func deleteWorkflowDict(c *gin.Context) {
 
 	delete(data, product)
 
-	if err := saveWorkflow(data, arsenal); err != nil {
+	if err := saveWorkflow(data, arsenal, currentUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -345,32 +330,8 @@ func fetchAndParseFingerprint(tenantID string) (map[string][]string, *db.Arsenal
 	return data, arsenal, nil
 }
 
-func saveFingerprint(data map[string][]string, arsenal *db.Arsenal) error {
-	out, err := yaml.Marshal(data)
-	if err != nil {
-		return err
-	}
-
-	contentStr := string(out)
-	hash := fmt.Sprintf("%x", md5.Sum(out))
-
-	candidate := *arsenal
-	candidate.Content = contentStr
-	candidate.Hash = hash
-	candidate.Version++
-	if err := db.ValidateRuleCatalogCandidate(candidate); err != nil {
-		return err
-	}
-
-	arsenal.Content = contentStr
-	arsenal.Hash = hash
-	arsenal.Version++
-
-	if err := db.DB.Save(arsenal).Error; err != nil {
-		return err
-	}
-	_, err = syncRuleCatalogAndBumpVersion()
-	return err
+func saveFingerprint(data map[string][]string, arsenal *db.Arsenal, actorID string) error {
+	return saveTenantDictionaryYAML(data, arsenal, actorID)
 }
 
 func getFingerprintDict(c *gin.Context) {
@@ -547,7 +508,7 @@ func addFingerprintDict(c *gin.Context) {
 	}
 
 	data[req.Product] = req.Rules
-	if err := saveFingerprint(data, arsenal); err != nil {
+	if err := saveFingerprint(data, arsenal, currentUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -593,7 +554,7 @@ func updateFingerprintDict(c *gin.Context) {
 	}
 
 	data[product] = req.Rules
-	if err := saveFingerprint(data, arsenal); err != nil {
+	if err := saveFingerprint(data, arsenal, currentUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -623,7 +584,7 @@ func deleteFingerprintDict(c *gin.Context) {
 	}
 
 	delete(data, product)
-	if err := saveFingerprint(data, arsenal); err != nil {
+	if err := saveFingerprint(data, arsenal, currentUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -654,31 +615,8 @@ func fetchAndParseDir(tenantID string) (map[string][]string, *db.Arsenal, error)
 	return data, arsenal, nil
 }
 
-func saveDir(data map[string][]string, arsenal *db.Arsenal) error {
-	out, err := yaml.Marshal(data)
-	if err != nil {
-		return err
-	}
-
-	contentStr := string(out)
-	hash := fmt.Sprintf("%x", md5.Sum(out))
-	candidate := *arsenal
-	candidate.Content = contentStr
-	candidate.Hash = hash
-	candidate.Version++
-	if err := db.ValidateRuleCatalogCandidate(candidate); err != nil {
-		return err
-	}
-
-	arsenal.Content = contentStr
-	arsenal.Hash = hash
-	arsenal.Version++
-
-	if err := db.DB.Save(arsenal).Error; err != nil {
-		return err
-	}
-	_, err = syncRuleCatalogAndBumpVersion()
-	return err
+func saveDir(data map[string][]string, arsenal *db.Arsenal, actorID string) error {
+	return saveTenantDictionaryYAML(data, arsenal, actorID)
 }
 
 func getDirDict(c *gin.Context) {
@@ -728,7 +666,7 @@ func addDirDict(c *gin.Context) {
 	}
 
 	data[req.Product] = req.Paths
-	if err := saveDir(data, arsenal); err != nil {
+	if err := saveDir(data, arsenal, currentUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save to database"})
 		return
 	}
@@ -771,7 +709,7 @@ func updateDirDict(c *gin.Context) {
 	}
 
 	data[product] = req.Paths
-	if err := saveDir(data, arsenal); err != nil {
+	if err := saveDir(data, arsenal, currentUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save to database"})
 		return
 	}
@@ -792,7 +730,7 @@ func deleteDirDict(c *gin.Context) {
 	}
 
 	delete(data, product)
-	if err := saveDir(data, arsenal); err != nil {
+	if err := saveDir(data, arsenal, currentUserID(c)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save to database"})
 		return
 	}

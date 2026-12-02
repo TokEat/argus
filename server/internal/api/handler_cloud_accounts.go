@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/TokEat/argus/server/internal/cloud"
-	"github.com/TokEat/argus/server/internal/cloud/aliyun"
 	"github.com/TokEat/argus/server/internal/db"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -428,10 +427,7 @@ func (h *CloudHandler) testCloudAccount(c *gin.Context) {
 
 	if account.Region == "" {
 		// 无 Region 时用 DescribeRegions 验证凭证
-		type regionDiscoverer interface {
-			DiscoverRegions() ([]aliyun.RegionInfo, error)
-		}
-		if rd, ok := provider.(regionDiscoverer); ok {
+		if rd, ok := provider.(cloud.RegionDiscoverer); ok {
 			_, err = rd.DiscoverRegions()
 		} else {
 			_, err = provider.ListInstances(map[string]string{"argus:managed": "true"})

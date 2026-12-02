@@ -3,10 +3,12 @@ package api
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 
 	"github.com/TokEat/argus/server/internal/assetdiscovery"
+	_ "github.com/TokEat/argus/server/internal/cloud/aliyun"
 	"github.com/TokEat/argus/server/internal/db"
 	"github.com/TokEat/argus/server/internal/dispatch"
 	egresspkg "github.com/TokEat/argus/server/internal/egress"
@@ -52,6 +54,7 @@ type RouterDependencies struct {
 	EgressBroker         *egresspkg.Broker
 	EXPWorkspace         *expworkspace.Service
 	PublicBaseURL        string
+	YakshaURL            string
 }
 
 // BuildService owns mutable build execution and cancellation state.
@@ -82,6 +85,7 @@ var activeRouterDependencies = &RouterDependencies{
 	AssetDiscoveryHunter: assetdiscovery.NewHunterClient(nil),
 	AssetDiscoveryQuake:  assetdiscovery.NewQuakeClient(nil),
 	ObjectStorageRoot:    "./data/objects",
+	YakshaURL:            "http://127.0.0.1:8790",
 }
 
 func normalizeRouterDependencies(deps RouterDependencies) *RouterDependencies {
@@ -89,6 +93,13 @@ func normalizeRouterDependencies(deps RouterDependencies) *RouterDependencies {
 	deps.PublicBaseURL = strings.TrimRight(strings.TrimSpace(deps.PublicBaseURL), "/")
 	if deps.PublicBaseURL == "" {
 		deps.PublicBaseURL = "http://127.0.0.1:8085"
+	}
+	deps.YakshaURL = strings.TrimRight(strings.TrimSpace(deps.YakshaURL), "/")
+	if deps.YakshaURL == "" {
+		deps.YakshaURL = strings.TrimRight(strings.TrimSpace(os.Getenv("ARGUS_YAKSHA_URL")), "/")
+	}
+	if deps.YakshaURL == "" {
+		deps.YakshaURL = "http://127.0.0.1:8790"
 	}
 	if deps.Build == nil {
 		deps.Build = newBuildService(nil)

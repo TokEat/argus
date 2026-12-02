@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/TokEat/argus/server/internal/cloud/aliyun"
+	"github.com/TokEat/argus/server/internal/cloud"
 	"github.com/TokEat/argus/server/internal/db"
 	"github.com/gin-gonic/gin"
 )
@@ -26,10 +26,7 @@ func (h *CloudHandler) listCloudRegions(c *gin.Context) {
 		return
 	}
 
-	type regionDiscoverer interface {
-		DiscoverRegions() ([]aliyun.RegionInfo, error)
-	}
-	rd, ok := provider.(regionDiscoverer)
+	rd, ok := provider.(cloud.RegionDiscoverer)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "该 Provider 不支持地域发现"})
 		return

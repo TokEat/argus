@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/TokEat/argus/server/internal/cloud"
-	"github.com/TokEat/argus/server/internal/cloud/aliyun"
 	"github.com/TokEat/argus/server/internal/db"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -35,15 +34,16 @@ func (a RequestActor) IsAdmin() bool {
 
 type CloudProviderFactory func(*db.CloudAccount) (cloud.CloudProvider, error)
 type CloudOSSFactory func(*db.CloudAccount) (cloud.OSSUploader, error)
-type CloudPermissionChecker func(string, string, string) (*aliyun.PermissionCheckResult, error)
-type CloudCatalog interface {
-	QueryPrice(string, string) (*aliyun.PriceInfo, error)
-	QueryAvailableInstanceTypes(string) ([]aliyun.AvailableInstanceType, error)
-}
-type CloudCatalogFactory func(string, string, string) (CloudCatalog, error)
+type CloudPermissionChecker = cloud.PermissionChecker
+type CloudCatalog = cloud.CatalogProvider
+type CloudCatalogFactory = cloud.CatalogFactory
 
 func defaultCloudCatalogFactory(accessKeyID, accessKeySecret, region string) (CloudCatalog, error) {
-	return aliyun.NewECSProvider(accessKeyID, accessKeySecret, region)
+	return cloud.NewCatalog("aliyun", accessKeyID, accessKeySecret, region)
+}
+
+func defaultCloudPermissionCheck(accessKeyID, accessKeySecret, region string) (*cloud.PermissionCheckResult, error) {
+	return cloud.CheckAccountPermissions("aliyun", accessKeyID, accessKeySecret, region)
 }
 
 // CloudHandler owns the dependencies used by Cloud API handlers.
@@ -64,7 +64,7 @@ func NewCloudHandler(store *gorm.DB, autoScaler *cloud.AutoScaler) *CloudHandler
 		AutoScaler:      autoScaler,
 		ProviderFactory: cloud.NewProviderFromAccount,
 		OSSFactory:      cloud.NewOSSFromAccount,
-		PermissionCheck: aliyun.CheckPermissions,
+		PermissionCheck: defaultCloudPermissionCheck,
 		CatalogFactory:  defaultCloudCatalogFactory,
 	}
 	handler.rebuildServices()
@@ -85,7 +85,7 @@ func (h *CloudHandler) normalize() *CloudHandler {
 		h.OSSFactory = cloud.NewOSSFromAccount
 	}
 	if h.PermissionCheck == nil {
-		h.PermissionCheck = aliyun.CheckPermissions
+		h.PermissionCheck = defaultCloudPermissionCheck
 	}
 	if h.CatalogFactory == nil {
 		h.CatalogFactory = defaultCloudCatalogFactory

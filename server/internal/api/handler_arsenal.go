@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/md5"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -110,53 +109,16 @@ func saveArsenal(c *gin.Context) {
 		return
 	}
 
-	hash := fmt.Sprintf("%x", md5.Sum([]byte(req.Content)))
-
-	// 查找已有记录以保存 PreviousHash/PreviousContent 和递增 Version
-	var existing db.Arsenal
-	var previousHash string
-	var previousContent string
-	var version int = 1
-	approvedChanged := false
-	if err := db.DB.Where("tenant_id = ? AND type = ? AND file_name = ?", tenantID, typ, fn).First(&existing).Error; err == nil {
-		previousHash = existing.Hash
-		previousContent = existing.Content // 保存当前内容用于回滚
-		version = existing.Version + 1
-		approvedChanged = strings.EqualFold(existing.State, "Approved")
-	}
-
-	arsenal := db.Arsenal{
-		ID:              db.BuildTenantArsenalID(tenantID, typ, fn),
-		TenantID:        tenantID,
-		Type:            typ,
-		FileName:        fn,
-		Content:         req.Content,
-		Hash:            hash,
-		PreviousHash:    previousHash,
-		PreviousContent: previousContent,
-		Version:         version,
-		State:           "Draft",
-	}
-	if typ == "poc" || typ == "active_fingerprint" {
-		if err := db.ValidateRuleCatalogCandidate(arsenal); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("rule governance validation failed: %v", err)})
-			return
+	arsenal, approvedChanged, err := saveTenantArsenalDraft(tenantID, typ, fn, req.Content, c.GetString("user_id"))
+	if err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "rule governance validation failed") {
+			status = http.StatusBadRequest
 		}
-	}
-	if err := db.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Save(&arsenal).Error; err != nil {
-			return err
-		}
-		return createArsenalEvent(tx, arsenal, "saved", c.GetString("user_id"), arsenal.Content, nil)
-	}); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
-	if err := db.SyncRuleCatalogFromArsenal(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	resp := gin.H{"status": "saved", "hash": hash, "state": "Draft", "version": version}
+	resp := gin.H{"status": "saved", "hash": arsenal.Hash, "state": arsenal.State, "version": arsenal.Version}
 	if approvedChanged && typ != "exp" {
 		resp["rule_version"] = BumpRuleVersion()
 	}
@@ -178,48 +140,16 @@ func approveArsenal(c *gin.Context) {
 	if !bindArsenalLifecycleGuard(c, existing) {
 		return
 	}
-	if typ == "poc" {
-		candidate := existing
-		candidate.State = "Approved"
-		if err := db.ValidateRuleCatalogCandidate(candidate); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("rule governance validation failed: %v", err)})
-			return
-		}
-	}
-
-	existing.State = "Approved"
-	persistApproval := func(tx *gorm.DB) error {
-		if err := tx.Model(&db.Arsenal{}).Where("tenant_id = ? AND type = ? AND file_name = ?", tenantID, typ, fn).Update("state", "Approved").Error; err != nil {
-			return err
-		}
-		return createArsenalEvent(tx, existing, "published", c.GetString("user_id"), "", nil)
-	}
-	var approvalErr error
-	if typ == "active_fingerprint" {
-		approvalErr = db.ApplyRuleCatalogCandidate(existing, persistApproval)
-	} else {
-		approvalErr = db.DB.Transaction(persistApproval)
-	}
-	if approvalErr != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": approvalErr.Error()})
+	newVersion, err := approveTenantArsenal(&existing, c.GetString("user_id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if typ != "active_fingerprint" {
-		if err := db.SyncRuleCatalogFromArsenal(); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	}
-
 	if typ == "exp" {
 		c.JSON(http.StatusOK, gin.H{"status": "approved"})
 		return
 	}
-
-	// 触发版本号递增
-	newVersion := BumpRuleVersion()
 	log.Printf("[Arsenal Hub] Rules approved by Tenant %s. Rule version bumped to %s. Global Reload Triggered!", tenantID, newVersion)
-
 	c.JSON(http.StatusOK, gin.H{"status": "approved", "rule_version": newVersion})
 }
 
@@ -274,24 +204,14 @@ func deprecateArsenal(c *gin.Context) {
 	if !bindArsenalLifecycleGuard(c, arsenal) {
 		return
 	}
-	wasApproved := strings.EqualFold(arsenal.State, "Approved")
-	arsenal.State = "Deprecated"
-	if err := db.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&db.Arsenal{}).Where("tenant_id = ? AND type = ? AND file_name = ?", tenantID, typ, fn).Update("state", "Deprecated").Error; err != nil {
-			return err
-		}
-		return createArsenalEvent(tx, arsenal, "deprecated", c.GetString("user_id"), "", nil)
-	}); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if err := db.SyncRuleCatalogFromArsenal(); err != nil {
+	ruleVer, err := deprecateTenantArsenal(&arsenal, c.GetString("user_id"), false)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	resp := gin.H{"status": "deprecated", "hash": arsenal.Hash, "version": arsenal.Version}
-	if wasApproved && typ != "exp" {
-		resp["rule_version"] = BumpRuleVersion()
+	if ruleVer != "" {
+		resp["rule_version"] = ruleVer
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -317,6 +237,11 @@ func getArsenalHistory(c *gin.Context) {
 }
 
 func createArsenalEvent(tx *gorm.DB, arsenal db.Arsenal, action, actorID, content string, details interface{}) error {
+	if !tx.Migrator().HasTable(&db.ArsenalEvent{}) {
+		if tx.Dialector != nil && tx.Dialector.Name() == "sqlite" {
+			return nil
+		}
+	}
 	detailJSON := "{}"
 	if details != nil {
 		encoded, err := json.Marshal(details)

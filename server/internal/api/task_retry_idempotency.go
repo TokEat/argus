@@ -1,9 +1,6 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -31,34 +28,18 @@ type canonicalTaskRetryRequest struct {
 }
 
 func parseTaskRetryIdempotencyKey(header http.Header) (string, bool, error) {
-	values := header.Values("Idempotency-Key")
-	if len(values) == 0 {
-		return "", false, nil
-	}
-	if len(values) != 1 || !validTaskCreateIdempotencyKey(values[0]) {
-		return "", true, errInvalidTaskRetryIdempotencyKey
-	}
-	return values[0], true, nil
+	return parseIdempotencyKeyHeader(header, errInvalidTaskRetryIdempotencyKey)
 }
 
 func buildTaskRetryRequestHash(input canonicalTaskRetryRequest) (string, error) {
 	input.SchemaVersion = db.TaskRetryIdempotencySchemaVersion
 	input.Operation = taskRetryIdempotencyOperation
 	input.ForceRetest = true
-	encoded, err := json.Marshal(input)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
+	return hashCanonicalJSON(input)
 }
 
 func decodeTaskRetryAttemptIDs(record db.TaskRetryIdempotency) ([]string, error) {
-	var attemptIDs []string
-	if err := json.Unmarshal([]byte(record.AttemptIDs), &attemptIDs); err != nil {
-		return nil, err
-	}
-	return attemptIDs, nil
+	return decodeJSONStringSlice(record.AttemptIDs)
 }
 
 // taskRetryReplayDispatchPending projects the current delivery state of the

@@ -14,7 +14,7 @@ func registerMCPHTTP(r *gin.Engine) {
 	handler := sdkmcp.NewStreamableHTTPHandler(func(req *http.Request) *sdkmcp.Server {
 		token := bearerToken(req.Header.Get("Authorization"))
 		identity := mcpIdentityFromBearer(token)
-		return argusmcp.NewServer(publicAPIBase(), token, argusmcp.WithToolAuditor(identity))
+		return argusmcp.NewServerWithYakshaURL(publicAPIBase(), token, routerRuntime().YakshaURL, argusmcp.WithToolAuditor(identity))
 	}, &sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	serve := func(c *gin.Context) {
 		if !authenticateMCPRequest(c) {

@@ -1,12 +1,8 @@
 package db
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -74,7 +70,7 @@ func FindRiskValidationExecutionIdempotencyTx(tx *gorm.DB, tenantID, projectID, 
 	if err := validateRiskValidationExecutionIdempotencyScope(tenantID, projectID, rootTaskID, operatorID, operation, key); err != nil {
 		return r, false, err
 	}
-	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, operatorID, operation, riskValidationExecutionIdempotencyHash(key)).First(&r).Error
+	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, operatorID, operation, SHA256Hex(key)).First(&r).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return RiskValidationExecutionIdempotency{}, false, nil
 	}
@@ -84,14 +80,14 @@ func FindRiskValidationExecutionIdempotencyTx(tx *gorm.DB, tenantID, projectID, 
 	return r, true, nil
 }
 func LookupRiskValidationExecutionIdempotencyTx(tx *gorm.DB, tenantID, projectID, rootTaskID, operatorID, operation, key, requestHash string) (RiskValidationExecutionIdempotencyRecordResult, error) {
-	if !validRiskValidationExecutionIdempotencyHash(requestHash) {
+	if !ValidSHA256Hex(requestHash) {
 		return RiskValidationExecutionIdempotencyRecordResult{}, errors.New("invalid risk validation execution idempotency request hash")
 	}
 	r, found, err := FindRiskValidationExecutionIdempotencyTx(tx, tenantID, projectID, rootTaskID, operatorID, operation, key)
 	if err != nil || !found {
 		return RiskValidationExecutionIdempotencyRecordResult{}, err
 	}
-	if !constantTimeEqualRiskValidationExecution(r.RequestHash, requestHash) {
+	if !ConstantTimeEqual(r.RequestHash, requestHash) {
 		return RiskValidationExecutionIdempotencyRecordResult{}, ErrRiskValidationExecutionIdempotencyConflict
 	}
 	return RiskValidationExecutionIdempotencyRecordResult{Record: r, Replayed: true}, nil
@@ -103,7 +99,7 @@ func RecordRiskValidationExecutionIdempotencyTx(tx *gorm.DB, d RiskValidationExe
 	if err := validateRiskValidationExecutionIdempotencyDraft(d); err != nil {
 		return RiskValidationExecutionIdempotencyRecordResult{}, err
 	}
-	r := RiskValidationExecutionIdempotency{SchemaVersion: RiskValidationExecutionIdempotencySchemaVersion, TenantID: d.TenantID, ProjectID: d.ProjectID, RootTaskID: d.RootTaskID, OperatorID: d.OperatorID, Operation: d.Operation, IdempotencyKeyHash: riskValidationExecutionIdempotencyHash(d.IdempotencyKey), RequestHash: d.RequestHash, PlanHash: d.PlanHash, POCSetHash: d.POCSetHash, ConfigVersion: d.ConfigVersion, ConfigHash: d.ConfigHash, RuleVersion: d.RuleVersion, BatchID: d.BatchID, BatchSequence: d.BatchSequence, AttemptID: d.AttemptID, AttemptNo: d.AttemptNo, CandidateCount: d.CandidateCount, TargetCount: d.TargetCount, POCCount: d.POCCount, EstimatedRequests: d.EstimatedRequests, SecondConfirmationRequired: d.SecondConfirmationRequired, BeforeStatus: d.BeforeStatus, AfterStatus: d.AfterStatus, CreatedAt: time.Now().UTC()}
+	r := RiskValidationExecutionIdempotency{SchemaVersion: RiskValidationExecutionIdempotencySchemaVersion, TenantID: d.TenantID, ProjectID: d.ProjectID, RootTaskID: d.RootTaskID, OperatorID: d.OperatorID, Operation: d.Operation, IdempotencyKeyHash: SHA256Hex(d.IdempotencyKey), RequestHash: d.RequestHash, PlanHash: d.PlanHash, POCSetHash: d.POCSetHash, ConfigVersion: d.ConfigVersion, ConfigHash: d.ConfigHash, RuleVersion: d.RuleVersion, BatchID: d.BatchID, BatchSequence: d.BatchSequence, AttemptID: d.AttemptID, AttemptNo: d.AttemptNo, CandidateCount: d.CandidateCount, TargetCount: d.TargetCount, POCCount: d.POCCount, EstimatedRequests: d.EstimatedRequests, SecondConfirmationRequired: d.SecondConfirmationRequired, BeforeStatus: d.BeforeStatus, AfterStatus: d.AfterStatus, CreatedAt: time.Now().UTC()}
 	created := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "project_id"}, {Name: "root_task_id"}, {Name: "operator_id"}, {Name: "operation"}, {Name: "idempotency_key_hash"}}, DoNothing: true}).Create(&r)
 	if created.Error != nil {
 		return RiskValidationExecutionIdempotencyRecordResult{}, fmt.Errorf("record risk validation execution idempotency: %w", created.Error)
@@ -117,12 +113,10 @@ func validateRiskValidationExecutionIdempotencyScope(values ...string) error {
 	if len(values) != 6 {
 		return errors.New("invalid risk validation execution idempotency scope")
 	}
-	for _, v := range values[:5] {
-		if strings.TrimSpace(v) == "" || strings.TrimSpace(v) != v || len(v) > 1024 {
-			return errors.New("risk validation execution idempotency scope fields are required")
-		}
+	if err := ValidateNonBlankBoundedStrings(1024, errors.New("risk validation execution idempotency scope fields are required"), values[:5]...); err != nil {
+		return err
 	}
-	if len(values[4]) > 64 || !validRiskValidationExecutionIdempotencyKey(values[5]) {
+	if len(values[4]) > 64 || !ValidIdempotencyKey(values[5]) {
 		return errors.New("invalid risk validation execution idempotency key or operation")
 	}
 	return nil
@@ -132,44 +126,17 @@ func validateRiskValidationExecutionIdempotencyDraft(d RiskValidationExecutionId
 		return err
 	}
 	for _, v := range []string{d.RequestHash, d.PlanHash, d.POCSetHash, d.ConfigHash} {
-		if !validRiskValidationExecutionIdempotencyHash(v) {
+		if !ValidSHA256Hex(v) {
 			return errors.New("invalid risk validation execution idempotency hash")
 		}
 	}
-	for _, v := range []string{d.RuleVersion, d.BatchID, d.AttemptID, d.BeforeStatus, d.AfterStatus} {
-		if strings.TrimSpace(v) == "" || strings.TrimSpace(v) != v || len(v) > 1024 {
-			return errors.New("risk validation execution idempotency outcome fields are required")
-		}
+	if err := ValidateNonBlankBoundedStrings(1024, errors.New("risk validation execution idempotency outcome fields are required"), d.RuleVersion, d.BatchID, d.AttemptID, d.BeforeStatus, d.AfterStatus); err != nil {
+		return err
 	}
 	if len(d.RuleVersion) > 1024 || len(d.BeforeStatus) > 64 || len(d.AfterStatus) > 64 || d.ConfigVersion < 1 || d.BatchSequence < 0 || d.AttemptNo < 1 || d.CandidateCount < 1 || d.TargetCount < 1 || d.POCCount < 1 || d.EstimatedRequests < 0 {
 		return errors.New("invalid risk validation execution idempotency outcome")
 	}
 	return nil
-}
-func validRiskValidationExecutionIdempotencyKey(key string) bool {
-	if len(key) < 1 || len(key) > 128 {
-		return false
-	}
-	for _, r := range key {
-		if r < 0x21 || r > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-func validRiskValidationExecutionIdempotencyHash(v string) bool {
-	if len(v) != 64 || strings.ToLower(v) != v {
-		return false
-	}
-	_, err := hex.DecodeString(v)
-	return err == nil
-}
-func riskValidationExecutionIdempotencyHash(v string) string {
-	sum := sha256.Sum256([]byte(v))
-	return hex.EncodeToString(sum[:])
-}
-func constantTimeEqualRiskValidationExecution(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 type RiskValidationIdempotency = RiskValidationExecutionIdempotency

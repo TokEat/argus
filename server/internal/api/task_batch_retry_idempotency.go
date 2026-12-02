@@ -1,9 +1,6 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -29,31 +26,18 @@ type canonicalTaskBatchRetryRequest struct {
 }
 
 func parseTaskBatchRetryIdempotencyKey(header http.Header) (string, bool, error) {
-	values := header.Values("Idempotency-Key")
-	if len(values) == 0 {
-		return "", false, nil
-	}
-	if len(values) != 1 || !validTaskCreateIdempotencyKey(values[0]) {
-		return "", true, errInvalidTaskBatchRetryIdempotencyKey
-	}
-	return values[0], true, nil
+	return parseIdempotencyKeyHeader(header, errInvalidTaskBatchRetryIdempotencyKey)
 }
 
 func buildTaskBatchRetryRequestHash(input canonicalTaskBatchRetryRequest) (string, error) {
 	input.SchemaVersion = db.TaskBatchRetryIdempotencySchemaVersion
 	input.Operation = taskBatchRetryIdempotencyOperation
 	input.ForceRetest = true
-	encoded, err := json.Marshal(input)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
+	return hashCanonicalJSON(input)
 }
 
 func taskBatchRetryConfigHash(config string) string {
-	sum := sha256.Sum256([]byte(config))
-	return hex.EncodeToString(sum[:])
+	return db.SHA256Hex(config)
 }
 
 // taskBatchRetryReplayDispatchPending only projects current delivery state of

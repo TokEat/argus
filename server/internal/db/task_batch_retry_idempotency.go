@@ -1,12 +1,8 @@
 package db
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -67,7 +63,7 @@ func FindTaskBatchRetryIdempotencyTx(tx *gorm.DB, tenantID, projectID, rootTaskI
 	if err := validateTaskBatchRetryIdempotencyScope(tenantID, projectID, rootTaskID, batchID, operatorID, operation, idempotencyKey); err != nil {
 		return record, false, err
 	}
-	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND batch_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, batchID, operatorID, operation, taskBatchRetryIdempotencyHash(idempotencyKey)).First(&record).Error
+	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND batch_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, batchID, operatorID, operation, SHA256Hex(idempotencyKey)).First(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return TaskBatchRetryIdempotency{}, false, nil
 	}
@@ -89,7 +85,7 @@ func LookupTaskBatchRetryIdempotencyTx(tx *gorm.DB, tenantID, projectID, rootTas
 	if err != nil || !found {
 		return result, err
 	}
-	if !constantTimeEqualTaskBatchRetry(record.IdempotencyKeyHash, taskBatchRetryIdempotencyHash(idempotencyKey)) || !constantTimeEqualTaskBatchRetry(record.RequestHash, requestHash) {
+	if !ConstantTimeEqual(record.IdempotencyKeyHash, SHA256Hex(idempotencyKey)) || !ConstantTimeEqual(record.RequestHash, requestHash) {
 		return result, ErrTaskBatchRetryIdempotencyConflict
 	}
 	return TaskBatchRetryIdempotencyRecordResult{Record: record, Replayed: true}, nil
@@ -109,7 +105,7 @@ func RecordTaskBatchRetryIdempotencyTx(tx *gorm.DB, draft TaskBatchRetryIdempote
 	}
 	candidate := TaskBatchRetryIdempotency{
 		SchemaVersion: TaskBatchRetryIdempotencySchemaVersion, TenantID: draft.TenantID, ProjectID: draft.ProjectID, RootTaskID: draft.RootTaskID, BatchID: draft.BatchID,
-		OperatorID: draft.OperatorID, Operation: draft.Operation, IdempotencyKeyHash: taskBatchRetryIdempotencyHash(draft.IdempotencyKey), RequestHash: draft.RequestHash,
+		OperatorID: draft.OperatorID, Operation: draft.Operation, IdempotencyKeyHash: SHA256Hex(draft.IdempotencyKey), RequestHash: draft.RequestHash,
 		AttemptID: draft.AttemptID, AttemptNo: draft.AttemptNo, ConfigVersion: draft.ConfigVersion, ConfigHash: draft.ConfigHash, RuleVersion: draft.RuleVersion,
 		BeforeStatus: draft.BeforeStatus, AfterStatus: draft.AfterStatus, CreatedAt: time.Now().UTC(),
 	}
@@ -127,19 +123,17 @@ func validateTaskBatchRetryIdempotencyLookup(tenantID, projectID, rootTaskID, ba
 	if err := validateTaskBatchRetryIdempotencyScope(tenantID, projectID, rootTaskID, batchID, operatorID, operation, idempotencyKey); err != nil {
 		return err
 	}
-	if !validTaskBatchRetryIdempotencyHash(requestHash) {
+	if !ValidSHA256Hex(requestHash) {
 		return errors.New("invalid task batch retry idempotency request hash")
 	}
 	return nil
 }
 
 func validateTaskBatchRetryIdempotencyScope(tenantID, projectID, rootTaskID, batchID, operatorID, operation, idempotencyKey string) error {
-	for _, value := range []string{tenantID, projectID, rootTaskID, batchID, operatorID, operation} {
-		if strings.TrimSpace(value) == "" || strings.TrimSpace(value) != value || len(value) > 1024 {
-			return errors.New("task batch retry idempotency scope fields are required")
-		}
+	if err := ValidateNonBlankBoundedStrings(1024, errors.New("task batch retry idempotency scope fields are required"), tenantID, projectID, rootTaskID, batchID, operatorID, operation); err != nil {
+		return err
 	}
-	if len(operation) > 64 || !validTaskBatchRetryIdempotencyKey(idempotencyKey) {
+	if len(operation) > 64 || !ValidIdempotencyKey(idempotencyKey) {
 		return errors.New("invalid task batch retry idempotency key or operation")
 	}
 	return nil
@@ -149,42 +143,11 @@ func validateTaskBatchRetryIdempotencyDraft(d TaskBatchRetryIdempotencyDraft) er
 	if err := validateTaskBatchRetryIdempotencyLookup(d.TenantID, d.ProjectID, d.RootTaskID, d.BatchID, d.OperatorID, d.Operation, d.IdempotencyKey, d.RequestHash); err != nil {
 		return err
 	}
-	for _, value := range []string{d.AttemptID, d.RuleVersion, d.BeforeStatus, d.AfterStatus} {
-		if strings.TrimSpace(value) == "" || strings.TrimSpace(value) != value || len(value) > 1024 {
-			return errors.New("task batch retry idempotency outcome fields are required")
-		}
+	if err := ValidateNonBlankBoundedStrings(1024, errors.New("task batch retry idempotency outcome fields are required"), d.AttemptID, d.RuleVersion, d.BeforeStatus, d.AfterStatus); err != nil {
+		return err
 	}
-	if len(d.BeforeStatus) > 64 || len(d.AfterStatus) > 64 || len(d.RuleVersion) > 1024 || d.AttemptNo < 1 || d.ConfigVersion < 1 || !validTaskBatchRetryIdempotencyHash(d.ConfigHash) {
+	if len(d.BeforeStatus) > 64 || len(d.AfterStatus) > 64 || len(d.RuleVersion) > 1024 || d.AttemptNo < 1 || d.ConfigVersion < 1 || !ValidSHA256Hex(d.ConfigHash) {
 		return errors.New("invalid task batch retry idempotency outcome")
 	}
 	return nil
-}
-
-func validTaskBatchRetryIdempotencyKey(key string) bool {
-	if len(key) < 1 || len(key) > 128 {
-		return false
-	}
-	for _, r := range key {
-		if r < 0x21 || r > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-func validTaskBatchRetryIdempotencyHash(value string) bool {
-	if len(value) != 64 || strings.ToLower(value) != value {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
-}
-
-func taskBatchRetryIdempotencyHash(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
-
-func constantTimeEqualTaskBatchRetry(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
