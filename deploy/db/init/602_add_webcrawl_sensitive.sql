@@ -62,3 +62,7 @@ CREATE INDEX IF NOT EXISTS idx_sensitive_root_task ON sensitive_findings (root_t
 CREATE INDEX IF NOT EXISTS idx_sensitive_host ON sensitive_findings (host);
 CREATE INDEX IF NOT EXISTS idx_sensitive_kind ON sensitive_findings (kind);
 CREATE INDEX IF NOT EXISTS idx_sensitive_status ON sensitive_findings (ai_status);
+
+INSERT INTO public.schema_migrations (version, name, checksum, applied_at)
+VALUES ('602', 'add_webcrawl_sensitive', 'psql-managed', now())
+ON CONFLICT (version) DO NOTHING;

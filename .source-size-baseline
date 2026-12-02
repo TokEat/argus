@@ -27,7 +27,6 @@ server/internal/api/handler_results.go 1120
 server/internal/api/handler_tasks.go 880
 server/internal/api/risk_validation_preview.go 875
 server/internal/api/router_test.go 2738
-server/internal/api/scan_stage_orchestrator.go 980
 server/internal/api/scan_stage_orchestrator_test.go 881
 server/internal/api/task_input.go 862
 server/internal/api/task_lifecycle.go 1186
@@ -35,6 +34,5 @@ server/internal/cloud/aliyun/ecs.go 941
 server/internal/db/db.go 1485
 server/internal/db/rule_catalog.go 1361
 server/internal/db/task_lifecycle_test.go 871
-server/internal/grpc/server.go 1714
+server/internal/grpc/server.go 1615
 server/internal/grpc/server_test.go 1691
-server/internal/scheduler/queue.go 900

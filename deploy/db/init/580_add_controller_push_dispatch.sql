@@ -19,3 +19,7 @@ ALTER TABLE root_tasks
 
 ALTER TABLE task_batches
     ADD COLUMN IF NOT EXISTS dispatch_strategy VARCHAR(32) NOT NULL DEFAULT '';
+
+INSERT INTO public.schema_migrations (version, name, checksum, applied_at)
+VALUES ('580', 'add_controller_push_dispatch', 'psql-managed', now())
+ON CONFLICT (version) DO NOTHING;

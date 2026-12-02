@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"sort"
@@ -494,27 +495,6 @@ type NodeBan struct {
 
 func (NodeBan) TableName() string { return "node_bans" }
 
-type NotificationRule struct {
-	ID        uint   `gorm:"primaryKey;autoIncrement"`
-	ProjectID string `gorm:"index"`
-	Event     string `gorm:"index"`
-	Channel   string
-	Config    string `gorm:"type:jsonb"`
-	Status    string `gorm:"default:'enabled'"`
-	CreatedAt time.Time
-}
-
-type AssetChangeLog struct {
-	ID         uint   `gorm:"primaryKey;autoIncrement"`
-	ProjectID  string `gorm:"index"`
-	TaskID     string `gorm:"index"`
-	EntityType string `gorm:"index"`
-	EntityID   uint   `gorm:"index"`
-	ChangeType string `gorm:"index"`
-	Details    string `gorm:"type:jsonb"`
-	CreatedAt  time.Time
-}
-
 type Report struct {
 	ID        string `gorm:"primaryKey"`
 	ProjectID string `gorm:"index"`
@@ -667,11 +647,6 @@ func UpdateNodeHeartbeat(agentID string) error {
 		Update("last_beat", time.Now().UnixMilli()).Error
 }
 
-func CompleteTask(taskID string, status string) error {
-	return DB.Model(&SubTask{}).Where("id = ?", taskID).
-		Update("status", status).Error
-}
-
 var assetBuffer = make(chan Asset, 10000)
 var fpBuffer = make(chan FingerprintHit, 10000)
 var vulnBuffer2 = make(chan Vulnerability, 10000)
@@ -694,10 +669,20 @@ func StartBatchWriters() {
 			finalBatch = append(finalBatch, unique[k])
 		}
 
-		DB.Clauses(clause.OnConflict{
+		updates := append(
+			clause.AssignmentColumns([]string{"task_id", "root_task_id", "port", "url", "title", "service", "cert_subject", "cert_expiry", "tags", "cdn", "status", "updated_at"}),
+			clause.Assignment{
+				Column: clause.Column{Name: "source"},
+				Value:  gorm.Expr("CASE WHEN EXCLUDED.source <> '' THEN EXCLUDED.source ELSE assets.source END"),
+			},
+		)
+		if err := DB.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "project_id"}, {Name: "target"}, {Name: "protocol"}},
-			DoUpdates: clause.AssignmentColumns([]string{"task_id", "root_task_id", "port", "url", "title", "service", "cert_subject", "cert_expiry", "status", "updated_at"}),
-		}).CreateInBatches(finalBatch, 500)
+			DoUpdates: updates,
+		}).CreateInBatches(finalBatch, 500).Error; err != nil {
+			log.Printf("[BatchWriter] failed to persist %d assets: %v", len(finalBatch), err)
+			return
+		}
 		if OnResultBatchSaved != nil && len(finalBatch) > 0 {
 			OnResultBatchSaved(len(finalBatch), "asset")
 		}
@@ -717,10 +702,13 @@ func StartBatchWriters() {
 			finalBatch = append(finalBatch, unique[k])
 		}
 
-		DB.Clauses(clause.OnConflict{
+		if err := DB.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "project_id"}, {Name: "target"}, {Name: "product_name"}},
 			DoUpdates: clause.AssignmentColumns([]string{"task_id", "root_task_id", "rule_name", "evidence", "updated_at"}),
-		}).CreateInBatches(finalBatch, 500)
+		}).CreateInBatches(finalBatch, 500).Error; err != nil {
+			log.Printf("[BatchWriter] failed to persist %d fingerprints: %v", len(finalBatch), err)
+			return
+		}
 		if OnResultBatchSaved != nil && len(finalBatch) > 0 {
 			OnResultBatchSaved(len(finalBatch), "fingerprint")
 		}
@@ -740,10 +728,13 @@ func StartBatchWriters() {
 			finalBatch = append(finalBatch, unique[k])
 		}
 
-		DB.Clauses(clause.OnConflict{
+		if err := DB.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "project_id"}, {Name: "target"}, {Name: "plugin"}},
-			DoUpdates: clause.AssignmentColumns([]string{"task_id", "root_task_id", "severity", "payload", "request", "response", "description", "reference", "matched_at", "updated_at", "status"}),
-		}).CreateInBatches(finalBatch, 500)
+			DoUpdates: clause.AssignmentColumns([]string{"task_id", "root_task_id", "severity", "host", "port", "payload", "request", "response", "description", "reference", "matched_at", "updated_at"}),
+		}).CreateInBatches(finalBatch, 500).Error; err != nil {
+			log.Printf("[BatchWriter] failed to persist %d vulnerabilities: %v", len(finalBatch), err)
+			return
+		}
 		if OnResultBatchSaved != nil && len(finalBatch) > 0 {
 			OnResultBatchSaved(len(finalBatch), "vuln")
 		}
@@ -1118,26 +1109,35 @@ func osintTargetFromPayload(payload map[string]interface{}, fallback string) str
 }
 
 func AddResultAsync(taskID string, payloadType string, payloadJSON string) {
-	// 优先从 LRU 缓存查找任务归属
-	projectID := "default_project"
-	tenantID := "default"
-	rootTaskID := ""
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return
+	}
+	// 优先从 LRU 缓存查找任务归属；未命中时严格按真实 SubTask 解析归属，拒绝无主结果回退到 default 租户。
+	var projectID, tenantID, rootTaskID string
 	if entry, ok := taskOwnerCache.Load(taskID); ok {
 		projectID = entry.ProjectID
 		tenantID = entry.TenantID
 		rootTaskID = entry.RootTaskID
 	} else {
-		// 缓存未命中，查库并缓存结果
-		var subTask SubTask
-		if err := DB.Select("project_id", "tenant_id", "root_task_id").Where("id = ?", taskID).First(&subTask).Error; err == nil {
-			if subTask.ProjectID != "" {
-				projectID = subTask.ProjectID
-			}
-			if subTask.TenantID != "" {
-				tenantID = subTask.TenantID
-			}
-			rootTaskID = subTask.RootTaskID
+		if DB == nil {
+			log.Printf("[AddResultAsync] dropped result for task %q: database not initialized", taskID)
+			return
 		}
+		var subTask SubTask
+		if err := DB.Select("project_id", "tenant_id", "root_task_id").Where("id = ?", taskID).First(&subTask).Error; err != nil {
+			log.Printf("[AddResultAsync] dropped orphan result for unknown sub_task %q: %v", taskID, err)
+			return
+		}
+		projectID = strings.TrimSpace(subTask.ProjectID)
+		if projectID == "" {
+			projectID = "default_project"
+		}
+		tenantID = strings.TrimSpace(subTask.TenantID)
+		if tenantID == "" {
+			tenantID = "default"
+		}
+		rootTaskID = subTask.RootTaskID
 		taskOwnerCache.Store(taskID, &taskOwnerEntry{ProjectID: projectID, TenantID: tenantID, RootTaskID: rootTaskID})
 	}
 

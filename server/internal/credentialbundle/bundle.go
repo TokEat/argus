@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -204,8 +205,14 @@ func AppendRetry(store *gorm.DB, expected *db.SubTask, options db.AttemptRetryOp
 		if err != nil || !appended {
 			return err
 		}
+		if strings.TrimSpace(prepared.BatchID) == "" {
+			return nil
+		}
 		var batch db.TaskBatch
 		if err := tx.Where("id = ? AND tenant_id = ?", prepared.BatchID, prepared.TenantID).First(&batch).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
 			return err
 		}
 		kind := strings.ToLower(strings.TrimSpace(batch.Kind))

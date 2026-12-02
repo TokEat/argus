@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokEat/argus/server/internal/credentialbundle"
 	"github.com/TokEat/argus/server/internal/db"
 	"github.com/TokEat/argus/shared/proto/go/scanpolicy"
 )
@@ -41,13 +42,15 @@ func RecycleNodeRunningTasks(ctx context.Context, n db.Node) int {
 			_ = db.SettleStoppedTaskBatch(db.DB, sub.TenantID, sub.BatchID, sub.ID)
 			_ = db.SyncTaskBatchStatuses(db.DB, sub.TenantID, sub.RootTaskID)
 			log.Printf("[NodeRecycle] Settled cancelled attempt %s from agent %s", sub.ID, n.AgentID)
-		} else if prepared, appended := db.AppendSubTaskAttempt(&sub, db.AttemptRetryOptions{
+		} else if prepared, appended, retryErr := credentialbundle.AppendRetry(db.DB, &sub, db.AttemptRetryOptions{
 			Trigger:              db.AttemptTriggerAgentOfflineRecovery,
 			TerminalStatus:       "Failed",
 			FailureReason:        "Agent heartbeat expired during execution",
 			ConsumeRetryBudget:   false,
 			UseCurrentTaskConfig: true,
-		}); appended {
+		}); retryErr != nil {
+			log.Printf("[NodeRecycle] Failed to prepare offline recovery retry for %s from agent %s: %v", sub.ID, n.AgentID, retryErr)
+		} else if appended {
 			if scanpolicy.NormalizeDispatchStrategy(scanpolicy.DispatchStrategy(prepared.DispatchStrategy), scanpolicy.DefaultDispatchStrategy()) == scanpolicy.DispatchStrategyControllerPush {
 				// Controller-push：留在 Dispatching，由 DispatchController 立即重新路由到其他存活 Agent。
 				if rt.DispatchController != nil {
@@ -57,7 +60,7 @@ func RecycleNodeRunningTasks(ctx context.Context, n db.Node) int {
 			} else if pbTask, err := db.SubTaskToProto(&prepared); err == nil && pbTask != nil {
 				if pushErr := rt.TaskQueue.PushTaskToFront(ctx, pbTask); pushErr == nil {
 					db.DB.Model(&db.SubTask{}).Where("id = ? AND tenant_id = ? AND status = ?", prepared.ID, prepared.TenantID, "Dispatching").
-						Updates(map[string]interface{}{"status": "Pending", "stream_msg_id": "queued"})
+						Updates(map[string]interface{}{"status": "Pending", "stream_msg_id": queuedMarkerForQueue(rt.TaskQueue)})
 					db.DB.Model(&db.TaskBatch{}).
 						Where("id = ? AND tenant_id = ? AND latest_attempt_id = ?", prepared.BatchID, prepared.TenantID, prepared.ID).
 						Update("status", "Pending")

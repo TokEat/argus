@@ -1103,11 +1103,11 @@ func disableNonApprovedCatalogRows(tx *gorm.DB) error {
 
 func refreshWorkflowProductSummaries(tx *gorm.DB, fingerprints []FingerprintRule, workflows []WorkflowRule, pocs []PocRule) error {
 	if !tx.Migrator().HasTable(&WorkflowProductSummary{}) {
-		if err := tx.AutoMigrate(&WorkflowProductSummary{}); err != nil {
-			return err
+		if tx.Dialector != nil && tx.Dialector.Name() == "sqlite" {
+			return nil
 		}
+		return fmt.Errorf("missing table workflow_product_summaries; run deploy/db-init.sh")
 	}
-
 	tenantSet := make(map[string]struct{})
 	for _, row := range workflows {
 		tenantSet[row.TenantID] = struct{}{}

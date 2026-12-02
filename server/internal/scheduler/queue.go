@@ -2,8 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,27 +48,32 @@ var priorityQueues = []string{
 
 // pendingDelivery 记录一次未确认的消息投递
 type pendingDelivery struct {
-	tag        uint64
-	queueName  string
-	agentID    string
-	claimedAt  time.Time
-	generation uint64
+	tag          uint64
+	queueName    string
+	agentID      string
+	claimedAt    time.Time
+	generation   uint64
+	task         *pb.Task
+	priority     int
+	isAgentQueue bool
 }
 
 // TaskQueue 封装基于 RabbitMQ 的多优先级任务队列
 type TaskQueue struct {
-	conn       *amqp.Connection
-	ch         *amqp.Channel
-	chMu       sync.Mutex // 保护 channel 操作的并发安全
-	amqpURL    string     // 保留连接地址用于自动重连
-	mem        *memoryQueue
-	mode       string
-	epoch      string
-	closed     bool
-	unhealthy  bool
-	generation uint64
-	done       chan struct{}
-	closeOnce  sync.Once
+	conn             *amqp.Connection
+	ch               *amqp.Channel
+	chMu             sync.Mutex // 保护 channel 操作的并发安全
+	amqpURL          string     // 保留连接地址用于自动重连
+	mem              *memoryQueue
+	mode             string
+	epoch            string
+	closed           bool
+	unhealthy        bool
+	generation       uint64
+	memDeliverySeq   atomic.Uint64
+	knownAgentQueues map[string]struct{}
+	done             chan struct{}
+	closeOnce        sync.Once
 
 	// pendingAcks 跟踪未确认的投递: compositeID → *pendingDelivery
 	pendingAcks sync.Map
@@ -212,6 +215,7 @@ func (q *TaskQueue) connectLocked() error {
 	q.generation++
 	q.conn = conn
 	q.ch = ch
+	q.knownAgentQueues = make(map[string]struct{})
 	q.unhealthy = false
 	q.watchConnection(q.generation, conn, ch)
 	return nil
@@ -412,6 +416,10 @@ func (q *TaskQueue) PushToAgentQueue(ctx context.Context, agentID string, task *
 		q.unhealthy = true
 		return fmt.Errorf("RabbitMQ declare agent queue %s failed: %w", queueName, err)
 	}
+	if q.knownAgentQueues == nil {
+		q.knownAgentQueues = make(map[string]struct{})
+	}
+	q.knownAgentQueues[queueName] = struct{}{}
 
 	err = q.publishConfirmedLocked(ctx, queueName, amqp.Publishing{
 		ContentType:  "application/json",
@@ -428,15 +436,31 @@ func (q *TaskQueue) PushToAgentQueue(ctx context.Context, agentID string, task *
 // Pop 出队 — 多优先级降序消费
 // ============================================================================
 
+func (q *TaskQueue) recordMemoryDelivery(queueName, agentID string, task *pb.Task, priority int, isAgentQueue bool) string {
+	tag := q.memDeliverySeq.Add(1)
+	compositeID := q.deliveryID(queueName, tag)
+	q.pendingAcks.Store(compositeID, &pendingDelivery{
+		tag:          tag,
+		queueName:    queueName,
+		agentID:      agentID,
+		claimedAt:    time.Now(),
+		generation:   q.generation,
+		task:         task,
+		priority:     priority,
+		isAgentQueue: isAgentQueue,
+	})
+	return compositeID
+}
+
 // TryPopTask 完全非阻塞：按优先级从高到低依次 basic.get，立即返回
 func (q *TaskQueue) TryPopTask(ctx context.Context, agentID string) (*pb.Task, string, error) {
 	if q.mode == "memory" {
 		q.mem.mu.Lock()
 		if len(q.mem.tasks) > 0 {
-			task := q.mem.tasks[0].task
+			item := q.mem.tasks[0]
 			q.mem.tasks = q.mem.tasks[1:]
 			q.mem.mu.Unlock()
-			return task, "", nil
+			return item.task, q.recordMemoryDelivery(priorityToQueue(item.priority), agentID, item.task, item.priority, false), nil
 		}
 		q.mem.mu.Unlock()
 		return nil, "", nil
@@ -489,8 +513,8 @@ func (q *TaskQueue) TryPopTask(ctx context.Context, agentID string) (*pb.Task, s
 // （controller-push 路径）。队列为空（或尚未声明）时返回 (nil, "", nil)。
 func (q *TaskQueue) TryPopAgentTask(ctx context.Context, agentID string) (*pb.Task, string, error) {
 	if q.mode == "memory" {
-		if task, ok := q.mem.popAgent(agentID); ok {
-			return task, "", nil
+		if item, ok := q.mem.popAgent(agentID); ok {
+			return item.task, q.recordMemoryDelivery(AgentQueueName(agentID), agentID, item.task, item.priority, true), nil
 		}
 		return nil, "", nil
 	}
@@ -503,20 +527,39 @@ func (q *TaskQueue) TryPopAgentTask(ctx context.Context, agentID string) (*pb.Ta
 	}
 
 	queueName := AgentQueueName(agentID)
-	// The agent may poll before the controller's first route; a missing queue
-	// means "empty", not an error.
-	if _, err := q.ch.QueueDeclarePassive(queueName, true, false, false, false, nil); err != nil {
-		var amqpErr *amqp.Error
-		if errors.As(err, &amqpErr) && amqpErr.Code == amqp.NotFound {
-			return nil, "", nil
+	// AMQP 0-9-1 closes the channel on a 404 QueueDeclarePassive. Probe unknown
+	// agent queues on a disposable channel so an unrouted agent poll never kills
+	// the shared publisher/consumer channel.
+	if _, known := q.knownAgentQueues[queueName]; !known {
+		probeCh, err := q.conn.Channel()
+		if err != nil {
+			q.unhealthy = true
+			return nil, "", fmt.Errorf("RabbitMQ probe channel open for %s failed: %w", queueName, err)
 		}
-		q.unhealthy = true
-		return nil, "", fmt.Errorf("RabbitMQ passive declare %s failed: %w", queueName, err)
+		_, passiveErr := probeCh.QueueDeclarePassive(queueName, true, false, false, false, nil)
+		_ = probeCh.Close()
+		if passiveErr != nil {
+			var amqpErr *amqp.Error
+			if errors.As(passiveErr, &amqpErr) && amqpErr.Code == amqp.NotFound {
+				return nil, "", nil
+			}
+			q.unhealthy = true
+			return nil, "", fmt.Errorf("RabbitMQ passive declare %s failed: %w", queueName, passiveErr)
+		}
+		if q.knownAgentQueues == nil {
+			q.knownAgentQueues = make(map[string]struct{})
+		}
+		q.knownAgentQueues[queueName] = struct{}{}
 	}
 
 	msg, ok, err := q.ch.Get(queueName, false) // autoAck=false, 手动确认
 	if err != nil {
+		delete(q.knownAgentQueues, queueName)
 		q.unhealthy = true
+		var amqpErr *amqp.Error
+		if errors.As(err, &amqpErr) && amqpErr.Code == amqp.NotFound {
+			return nil, "", nil
+		}
 		return nil, "", fmt.Errorf("RabbitMQ Get error on %s: %w", queueName, err)
 	}
 	if !ok {
@@ -547,8 +590,11 @@ func (q *TaskQueue) TryPopAgentTask(ctx context.Context, agentID string) (*pb.Ta
 // PopTask 阻塞版本：先尝试立即获取，失败后等待 500ms 重试一次
 func (q *TaskQueue) PopTask(ctx context.Context, agentID string) (*pb.Task, string, error) {
 	if q.mode == "memory" {
-		t, err := q.mem.pop(ctx, time.Second)
-		return t, "", err
+		item, ok, err := q.mem.pop(ctx, time.Second)
+		if err != nil || !ok {
+			return nil, "", err
+		}
+		return item.task, q.recordMemoryDelivery(priorityToQueue(item.priority), agentID, item.task, item.priority, false), nil
 	}
 
 	// 先尝试立即获取
@@ -568,7 +614,11 @@ func (q *TaskQueue) PopTask(ctx context.Context, agentID string) (*pb.Task, stri
 
 // AckTask 确认任务完成
 func (q *TaskQueue) AckTask(ctx context.Context, compositeID string) error {
-	if q.mode == "memory" || compositeID == "" {
+	if compositeID == "" {
+		return nil
+	}
+	if q.mode == "memory" {
+		q.pendingAcks.Delete(compositeID)
 		return nil
 	}
 
@@ -601,7 +651,22 @@ func (q *TaskQueue) AckTask(ctx context.Context, compositeID string) error {
 
 // NackTask 拒绝并重新入队（用于标签不匹配退回）
 func (q *TaskQueue) NackTask(ctx context.Context, compositeID string) error {
-	if q.mode == "memory" || compositeID == "" {
+	if compositeID == "" {
+		return nil
+	}
+	if q.mode == "memory" {
+		val, ok := q.pendingAcks.LoadAndDelete(compositeID)
+		if !ok {
+			return nil
+		}
+		pd := val.(*pendingDelivery)
+		if pd.task != nil {
+			if pd.isAgentQueue {
+				q.mem.pushAgent(pd.agentID, pd.task, pd.priority)
+			} else {
+				q.mem.push(pd.task, pd.priority)
+			}
+		}
 		return nil
 	}
 
@@ -726,175 +791,4 @@ func (q *TaskQueue) staleSalvage() {
 			}
 		}
 	}
-}
-
-// ============================================================================
-// 辅助函数
-// ============================================================================
-
-func priorityToQueue(priority int) string {
-	switch {
-	case priority <= PriorityUrgent:
-		return priorityQueues[PriorityUrgent]
-	case priority >= PriorityLow:
-		return priorityQueues[PriorityLow]
-	default:
-		return priorityQueues[PriorityNormal]
-	}
-}
-
-func newQueueEpoch() string {
-	var random [16]byte
-	if _, err := rand.Read(random[:]); err == nil {
-		return hex.EncodeToString(random[:])
-	}
-	return fmt.Sprintf("%d-%d", time.Now().UnixNano(), queueEpochCounter.Add(1))
-}
-
-func (q *TaskQueue) deliveryID(queueName string, deliveryTag uint64) string {
-	return fmt.Sprintf("%s|%d|%s|%d", q.epoch, q.generation, queueName, deliveryTag)
-}
-
-// ============================================================================
-// 内存队列 Fallback（支持优先级排序）
-// ============================================================================
-
-type memoryTask struct {
-	task     *pb.Task
-	priority int
-}
-
-type memoryQueue struct {
-	mu     sync.Mutex
-	tasks  []memoryTask
-	notify chan struct{}
-
-	// agentQueues holds dedicated per-agent buffers for controller-push
-	// dispatch (memory fallback). Only used when routing to a specific agent.
-	agentQueues map[string]*memoryAgentQueue
-}
-
-func newMemoryQueue() *memoryQueue {
-	return &memoryQueue{
-		notify:      make(chan struct{}, 1),
-		agentQueues: make(map[string]*memoryAgentQueue),
-	}
-}
-
-// push 按优先级插入，越小优先级越高
-func (q *memoryQueue) push(task *pb.Task, priority int) {
-	q.mu.Lock()
-	inserted := false
-	for i, t := range q.tasks {
-		if t.priority > priority {
-			q.tasks = append(q.tasks[:i+1], q.tasks[i:]...)
-			q.tasks[i] = memoryTask{task: task, priority: priority}
-			inserted = true
-			break
-		}
-	}
-	if !inserted {
-		q.tasks = append(q.tasks, memoryTask{task: task, priority: priority})
-	}
-	q.mu.Unlock()
-	q.signal()
-}
-
-func (q *memoryQueue) pop(ctx context.Context, wait time.Duration) (*pb.Task, error) {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-
-	for {
-		q.mu.Lock()
-		if len(q.tasks) > 0 {
-			task := q.tasks[0].task
-			q.tasks = q.tasks[1:]
-			q.mu.Unlock()
-			return task, nil
-		}
-		q.mu.Unlock()
-
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-timer.C:
-			return nil, nil
-		case <-q.notify:
-		}
-	}
-}
-
-func (q *memoryQueue) signal() {
-	select {
-	case q.notify <- struct{}{}:
-	default:
-	}
-}
-
-func (q *memoryQueue) pushAgent(agentID string, task *pb.Task, priority int) {
-	q.mu.Lock()
-	aq := q.agentQueues[agentID]
-	if aq == nil {
-		aq = newMemoryAgentQueue()
-		q.agentQueues[agentID] = aq
-	}
-	q.mu.Unlock()
-	aq.push(task, priority)
-}
-
-func (q *memoryQueue) popAgent(agentID string) (*pb.Task, bool) {
-	q.mu.Lock()
-	aq := q.agentQueues[agentID]
-	q.mu.Unlock()
-	if aq == nil {
-		return nil, false
-	}
-	return aq.tryPop()
-}
-
-// memoryAgentQueue is a single-agent priority-ordered buffer used by the
-// controller-push dispatch path in memory fallback mode.
-type memoryAgentQueue struct {
-	mu     sync.Mutex
-	tasks  []memoryTask
-	notify chan struct{}
-}
-
-func newMemoryAgentQueue() *memoryAgentQueue {
-	return &memoryAgentQueue{notify: make(chan struct{}, 1)}
-}
-
-// push inserts by ascending priority value (lower number = higher priority),
-// mirroring memoryQueue.push.
-func (q *memoryAgentQueue) push(task *pb.Task, priority int) {
-	q.mu.Lock()
-	inserted := false
-	for i, t := range q.tasks {
-		if t.priority > priority {
-			q.tasks = append(q.tasks[:i+1], q.tasks[i:]...)
-			q.tasks[i] = memoryTask{task: task, priority: priority}
-			inserted = true
-			break
-		}
-	}
-	if !inserted {
-		q.tasks = append(q.tasks, memoryTask{task: task, priority: priority})
-	}
-	q.mu.Unlock()
-	select {
-	case q.notify <- struct{}{}:
-	default:
-	}
-}
-
-// tryPop non-blockingly removes and returns the highest-priority task.
-func (q *memoryAgentQueue) tryPop() (*pb.Task, bool) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.tasks) == 0 {
-		return nil, false
-	}
-	task := q.tasks[0].task
-	q.tasks = q.tasks[1:]
-	return task, true
 }

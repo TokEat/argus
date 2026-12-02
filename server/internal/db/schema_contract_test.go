@@ -1,7 +1,12 @@
 package db
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -99,6 +104,12 @@ func TestSchemaModelTableNames(t *testing.T) {
 	expected["TaskRetryIdempotency"] = "task_retry_idempotencies"
 	expected["TaskBatchRetryIdempotency"] = "task_batch_retry_idempotencies"
 	expected["RiskValidationExecutionIdempotency"] = "risk_validation_execution_idempotencies"
+	expected["AIFindingReview"] = "ai_finding_reviews"
+	expected["EgressBanEvent"] = "egress_ban_events"
+	expected["NodeBan"] = "node_bans"
+	expected["AIToolInvocation"] = "ai_tool_invocations"
+	expected["CrawlSiteCandidate"] = "crawl_site_candidates"
+	expected["SensitiveFinding"] = "sensitive_findings"
 
 	models := append([]interface{}{&SchemaMigration{}}, schemaModels()...)
 	seen := make(map[string]bool, len(models))
@@ -132,6 +143,54 @@ func TestSchemaVerifyCoversRuntimeModels(t *testing.T) {
 		tableName := gormTableName(t, model)
 		if !verifiedTables[tableName] {
 			t.Fatalf("schema verification does not cover model table %q", tableName)
+		}
+	}
+}
+
+func TestAllPackageGORMModelsRegisteredInSchemaModels(t *testing.T) {
+	registered := map[string]bool{"SchemaMigration": true}
+	for _, model := range schemaModels() {
+		registered[reflect.TypeOf(model).Elem().Name()] = true
+	}
+
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatalf("glob db sources: %v", err)
+	}
+	fset := token.NewFileSet()
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		node, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", file, err)
+		}
+		for _, decl := range node.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				st, ok := ts.Type.(*ast.StructType)
+				if !ok || st.Fields == nil {
+					continue
+				}
+				hasPrimaryKey := false
+				for _, field := range st.Fields.List {
+					if field.Tag != nil && strings.Contains(field.Tag.Value, "primaryKey") {
+						hasPrimaryKey = true
+						break
+					}
+				}
+				if hasPrimaryKey && !registered[ts.Name.Name] {
+					t.Fatalf("GORM model %s (%s) is missing from schemaModels() and schema verification", ts.Name.Name, file)
+				}
+			}
 		}
 	}
 }

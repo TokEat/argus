@@ -314,39 +314,6 @@ func (s *Server) Subscribe(stream pb.AgentService_SubscribeServer) error {
 	}
 }
 
-func (s *Server) markSubscribedAgentAlive(agentID string, freeSlots int32) {
-	agentID = strings.TrimSpace(agentID)
-	if agentID == "" {
-		return
-	}
-	var existing db.Node
-	if err := db.DB.Select("agent_id", "tenant_id").Where("agent_id = ?", agentID).First(&existing).Error; err == nil && isTerminatingSpotAgent(agentID, existing.TenantID) {
-		s.Hub.UpdateFreeSlots(agentID, 0)
-		log.Printf("[Subscribe] Agent %s belongs to a terminating Spot instance; preserving drain state", agentID)
-		return
-	}
-	now := time.Now().UnixMilli()
-	updates := map[string]interface{}{
-		"status":    "Alive",
-		"last_beat": now,
-	}
-	res := db.DB.Model(&db.Node{}).Where("agent_id = ?", agentID).Updates(updates)
-	if res.Error != nil {
-		log.Printf("[Subscribe] Failed to mark Agent %s alive: %v", agentID, res.Error)
-		return
-	}
-	if res.RowsAffected == 0 {
-		db.DB.Save(&db.Node{
-			TenantID: "default",
-			AgentID:  agentID,
-			Status:   "Alive",
-			Capacity: int(freeSlots),
-			LastBeat: now,
-		})
-		log.Printf("[Subscribe] Re-created node record for Agent %s from subscribe stream", agentID)
-	}
-}
-
 // ============================================================================
 // ClaimTask — Agent 主动认领任务（原子操作）
 //
@@ -912,7 +879,9 @@ func (s *Server) ClaimTask(ctx context.Context, req *pb.ClaimTaskReq) (*pb.Task,
 
 func (s *Server) Heartbeat(ctx context.Context, req *pb.HeartbeatReq) (*pb.HeartbeatResp, error) {
 	var sessionNode db.Node
+	resolvedTenantID := ""
 	if err := db.DB.Select("agent_id", "tenant_id", "status", "token_expires_at", "token_revoked_at").Where("agent_id = ?", req.AgentId).First(&sessionNode).Error; err == nil {
+		resolvedTenantID = strings.TrimSpace(sessionNode.TenantID)
 		if sessionNode.TokenRevokedAt != nil || (sessionNode.TokenExpiresAt != nil && time.Now().After(*sessionNode.TokenExpiresAt)) {
 			return &pb.HeartbeatResp{
 				Ack:             true,
@@ -921,15 +890,18 @@ func (s *Server) Heartbeat(ctx context.Context, req *pb.HeartbeatReq) (*pb.Heart
 				TasksAvailable:  0,
 			}, nil
 		}
-		if isTerminatingSpotAgent(req.AgentId, sessionNode.TenantID) {
-			s.Hub.UpdateFreeSlots(req.AgentId, 0)
-			return &pb.HeartbeatResp{
-				Ack:             true,
-				ShouldTerminate: true,
-				ShouldSyncRules: false,
-				TasksAvailable:  0,
-			}, nil
-		}
+	}
+	if resolvedTenantID == "" {
+		resolvedTenantID = resolveRegisterTenantID(req.AgentId)
+	}
+	if isTerminatingSpotAgent(req.AgentId, resolvedTenantID) {
+		s.Hub.UpdateFreeSlots(req.AgentId, 0)
+		return &pb.HeartbeatResp{
+			Ack:             true,
+			ShouldTerminate: true,
+			ShouldSyncRules: false,
+			TasksAvailable:  0,
+		}, nil
 	}
 
 	taskIDsJSON := "[]"
@@ -958,7 +930,7 @@ func (s *Server) Heartbeat(ctx context.Context, req *pb.HeartbeatReq) (*pb.Heart
 	if res.Error == nil && res.RowsAffected == 0 {
 		// 节点记录不存在（被清理或从未注册），重新创建
 		db.DB.Save(&db.Node{
-			TenantID:       "default",
+			TenantID:       resolvedTenantID,
 			AgentID:        req.AgentId,
 			Status:         "Alive",
 			LastBeat:       time.Now().UnixMilli(),
@@ -968,7 +940,7 @@ func (s *Server) Heartbeat(ctx context.Context, req *pb.HeartbeatReq) (*pb.Heart
 			MemUsage:       float32(req.MemUsage),
 			RuleVersion:    req.RuleVersion,
 		})
-		log.Printf("[Heartbeat] Re-created node record for Agent %s (was previously cleaned up)", req.AgentId)
+		log.Printf("[Heartbeat] Re-created node record for Agent %s (tenant=%s; was previously cleaned up)", req.AgentId, resolvedTenantID)
 	}
 
 	// 检查是否需要同步规则
@@ -1562,77 +1534,6 @@ func (s *Server) StreamLogs(stream pb.AgentService_StreamLogsServer) error {
 		createAgentLogAlerts(logItem)
 
 		log.Printf("[Telemetry][Agent %s][%s] %s", payload.AgentId, payload.Level, payload.Message)
-	}
-}
-
-func tenantIDForAgent(agentID string) string {
-	agentID = strings.TrimSpace(agentID)
-	if agentID == "" {
-		return "default"
-	}
-	var node db.Node
-	if err := db.DB.Select("tenant_id").Where("agent_id = ?", agentID).First(&node).Error; err == nil && strings.TrimSpace(node.TenantID) != "" {
-		return node.TenantID
-	}
-	return "default"
-}
-
-// resolveRegisterTenantID binds an Agent to a server-side tenant.
-// Agent-supplied tags are untrusted. Existing nodes keep their tenant (agent_id
-// is globally unique, so a node cannot be moved across tenants). New nodes
-// inherit CloudInstance.tenant_id when the Server provisioned that agent_id,
-// otherwise they join "default".
-func resolveRegisterTenantID(agentID string) string {
-	agentID = strings.TrimSpace(agentID)
-	if agentID == "" {
-		return "default"
-	}
-	var existing db.Node
-	if err := db.DB.Select("tenant_id").Where("agent_id = ?", agentID).First(&existing).Error; err == nil {
-		if tid := strings.TrimSpace(existing.TenantID); tid != "" {
-			return tid
-		}
-		return "default"
-	}
-	var cloudInst db.CloudInstance
-	if err := db.DB.Select("tenant_id").Where("agent_id = ?", agentID).First(&cloudInst).Error; err == nil {
-		if tid := strings.TrimSpace(cloudInst.TenantID); tid != "" {
-			return tid
-		}
-	}
-	return "default"
-}
-
-func tenantIDForAgentLog(agentID string) string {
-	return tenantIDForAgent(agentID)
-}
-
-func createAgentLogAlerts(logItem db.AgentLog) {
-	tenantID := strings.TrimSpace(logItem.TenantID)
-	if tenantID == "" {
-		tenantID = tenantIDForAgentLog(logItem.AgentID)
-	}
-	var rules []db.AgentLogAlertRule
-	db.DB.Where("tenant_id = ? AND enabled = ?", tenantID, true).Find(&rules)
-	for _, rule := range rules {
-		if rule.AgentID != "" && rule.AgentID != logItem.AgentID {
-			continue
-		}
-		if rule.Level != "" && !strings.EqualFold(rule.Level, logItem.Level) {
-			continue
-		}
-		if rule.Keyword != "" && !strings.Contains(strings.ToLower(logItem.Message), strings.ToLower(rule.Keyword)) {
-			continue
-		}
-		_ = db.DB.Create(&db.AgentLogAlertEvent{
-			TenantID:  tenantID,
-			RuleID:    rule.ID,
-			AgentID:   logItem.AgentID,
-			Level:     logItem.Level,
-			Message:   logItem.Message,
-			LogID:     logItem.ID,
-			CreatedAt: time.Now(),
-		}).Error
 	}
 }
 
