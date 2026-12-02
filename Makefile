@@ -1,4 +1,4 @@
-.PHONY: cli agent server yaksha yaksha-image yaksha-up yaksha-down exp-lab-up exp-lab-smoke exp-lab-down mcp proto-scan proto-egress nuclei-embed-test legacy all clean clean-release docker infra-up infra-down infra-logs db-setup db-verify setup-local smoke-local test coverage frontend-smoke cloud-smoke source-size-check brand-check release-artifacts lint deploy-test ci
+.PHONY: cli agent server yaksha yaksha-image yaksha-up yaksha-down exp-lab-up exp-lab-smoke exp-lab-down mcp proto-scan proto-egress nuclei-embed-test legacy all clean clean-release docker infra-up infra-down infra-logs db-setup db-verify setup-local smoke-local test test-ui coverage frontend-smoke cloud-smoke source-size-check brand-check release-artifacts lint deploy-test ci
 
 COMPOSE_FILE := server/deploy/docker-compose.yml
 DOCKER_COMPOSE := docker compose -f $(COMPOSE_FILE)
@@ -129,24 +129,30 @@ setup-local:
 smoke-local:
 	bash test/setup-local-smoke.sh
 
+test-ui:
+	npm --prefix server-ui run test -- --run
+
 test:
-	go test ./...
+	go test ./scanner/... ./tools/...
+	cd shared/proto && go test ./...
 	$(MAKE) nuclei-embed-test
 	cd server && go test ./...
 	cd mcp && go test ./...
 	cd yaksha && GOWORK=off go test ./...
-	npm --prefix server-ui run test -- --run
+	$(MAKE) test-ui
 
 coverage:
 	mkdir -p $(COVERAGE_DIR)
-	go test -coverprofile=$(COVERAGE_DIR)/root.out ./...
+	go test -coverprofile=$(COVERAGE_DIR)/root.out ./scanner/... ./tools/...
+	cd shared/proto && go test -coverprofile=$(COVERAGE_DIR)/proto.out ./...
 	cd server && go test -coverprofile=$(COVERAGE_DIR)/server.out ./...
 	cd mcp && go test -coverprofile=$(COVERAGE_DIR)/mcp.out ./...
 	cd yaksha && GOWORK=off go test -coverprofile=$(COVERAGE_DIR)/yaksha.out ./...
 	go tool cover -func=$(COVERAGE_DIR)/root.out | tail -n 1
+	cd shared/proto && go tool cover -func=$(COVERAGE_DIR)/proto.out | tail -n 1
 	cd server && go tool cover -func=$(COVERAGE_DIR)/server.out | tail -n 1
 	cd mcp && go tool cover -func=$(COVERAGE_DIR)/mcp.out | tail -n 1
-	cd yaksha && go tool cover -func=$(COVERAGE_DIR)/yaksha.out | tail -n 1
+	cd yaksha && GOWORK=off go tool cover -func=$(COVERAGE_DIR)/yaksha.out | tail -n 1
 
 frontend-smoke:
 	npm --prefix server-ui run test:smoke
@@ -170,7 +176,7 @@ lint:
 deploy-test:
 	bash deploy/tests/shell-empty-array.sh
 
-ci: source-size-check brand-check lint test coverage frontend-smoke cloud-smoke deploy-test
+ci: source-size-check brand-check lint coverage nuclei-embed-test test-ui frontend-smoke cloud-smoke deploy-test
 	npm --prefix server-ui run build
 
 docker: setup-local

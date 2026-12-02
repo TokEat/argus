@@ -56,6 +56,7 @@ func main() {
 
 func scan(root string, baseline map[string]int) (scanResult, error) {
 	result := scanResult{}
+	seenBaseline := make(map[string]bool, len(baseline))
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -80,9 +81,16 @@ func scan(root string, baseline map[string]int) (scanResult, error) {
 			return err
 		}
 		cap, hasBaseline := baseline[rel]
+		if hasBaseline {
+			seenBaseline[rel] = true
+		}
 		switch {
+		case hasBaseline && lines <= limit:
+			result.Violations = append(result.Violations, finding{rel, lines, fmt.Sprintf("within threshold %d; remove stale baseline %d", limit, cap)})
 		case hasBaseline && lines > cap:
 			result.Violations = append(result.Violations, finding{rel, lines, fmt.Sprintf("exceeds baseline %d", cap)})
+		case hasBaseline && lines < cap:
+			result.Violations = append(result.Violations, finding{rel, lines, fmt.Sprintf("below baseline %d; tighten ceiling to %d", cap, lines)})
 		case hasBaseline && lines > limit:
 			result.BaselineWarnings = append(result.BaselineWarnings, finding{rel, lines, fmt.Sprintf("temporary baseline %d; threshold %d", cap, limit)})
 		case !hasBaseline && lines > limit:
@@ -90,6 +98,13 @@ func scan(root string, baseline map[string]int) (scanResult, error) {
 		}
 		return nil
 	})
+	if err == nil {
+		for rel, cap := range baseline {
+			if !seenBaseline[rel] {
+				result.Violations = append(result.Violations, finding{rel, 0, fmt.Sprintf("missing file; remove stale baseline %d", cap)})
+			}
+		}
+	}
 	sort.Slice(result.Violations, func(i, j int) bool { return result.Violations[i].Path < result.Violations[j].Path })
 	sort.Slice(result.BaselineWarnings, func(i, j int) bool { return result.BaselineWarnings[i].Path < result.BaselineWarnings[j].Path })
 	return result, err

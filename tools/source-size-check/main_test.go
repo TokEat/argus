@@ -62,6 +62,33 @@ func TestScanIgnoresGeneratedDirectory(t *testing.T) {
 	}
 }
 
+func TestScanEnforcesBidirectionalRatchet(t *testing.T) {
+	root := t.TempDir()
+	writeLines(t, filepath.Join(root, "server", "shrunk_below_limit.go"), 750)
+	writeLines(t, filepath.Join(root, "server", "shrunk_with_slack.go"), 850)
+
+	result, err := scan(root, map[string]int{
+		"server/shrunk_below_limit.go": 900,
+		"server/shrunk_with_slack.go":  920,
+		"server/deleted.go":            950,
+	})
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if len(result.Violations) != 3 {
+		t.Fatalf("violations = %+v, want 3 bidirectional ratchet failures", result.Violations)
+	}
+	if !strings.Contains(result.Violations[0].Reason, "missing file") {
+		t.Fatalf("expected missing file violation, got %+v", result.Violations[0])
+	}
+	if !strings.Contains(result.Violations[1].Reason, "within threshold") {
+		t.Fatalf("expected within-threshold violation, got %+v", result.Violations[1])
+	}
+	if !strings.Contains(result.Violations[2].Reason, "tighten ceiling to 850") {
+		t.Fatalf("expected slack ceiling violation, got %+v", result.Violations[2])
+	}
+}
+
 func writeLines(t *testing.T, path string, count int) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
