@@ -194,6 +194,9 @@ func TestGetAssetsFiltersByKindAndReturnsScopedStats(t *testing.T) {
 
 func TestExportAssetsHonorsKindFilter(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	oldRoot := routerRuntime().ObjectStorageRoot
+	routerRuntime().ObjectStorageRoot = t.TempDir()
+	t.Cleanup(func() { routerRuntime().ObjectStorageRoot = oldRoot })
 	store := setupAITestDB(t)
 	project := db.Project{ID: "export-kind-project", TenantID: "tenant-a", OwnerUserID: "user-a", Name: "export"}
 	root := db.RootTask{ID: "export-kind-root", TenantID: "tenant-a", ProjectID: project.ID, Status: "Finished"}

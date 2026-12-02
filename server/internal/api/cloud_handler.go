@@ -30,7 +30,7 @@ func requestActor(c *gin.Context) RequestActor {
 }
 
 func (a RequestActor) IsAdmin() bool {
-	return a.Role == "admin"
+	return a.Role == "admin" || roleLevelForTenant(a.TenantID, a.Role) >= roleHierarchy["admin"]
 }
 
 type CloudProviderFactory func(*db.CloudAccount) (cloud.CloudProvider, error)

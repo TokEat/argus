@@ -36,6 +36,7 @@ func truncateString(value string, max int) string {
 
 type SearchAssetsTool struct {
 	TenantID string
+	Scope    CopilotToolScope
 }
 
 func (t *SearchAssetsTool) Name() string {
@@ -86,7 +87,7 @@ func (t *SearchAssetsTool) Execute(ctx context.Context, input json.RawMessage) (
 		return nil, err
 	}
 	limit := clampToolLimit(args.Limit, 8, 20)
-	query := db.DB.WithContext(ctx).Model(&db.Asset{}).Where("tenant_id = ?", t.TenantID)
+	query := t.Scope.applyProjectScope(db.DB.WithContext(ctx).Model(&db.Asset{}).Where("tenant_id = ?", t.Scope.effectiveTenantID(t.TenantID)))
 	if q := strings.TrimSpace(strings.ToLower(args.Query)); q != "" {
 		like := "%" + q + "%"
 		query = query.Where("LOWER(target) LIKE ? OR LOWER(url) LIKE ? OR LOWER(title) LIKE ? OR LOWER(service) LIKE ?", like, like, like, like)
@@ -133,6 +134,7 @@ func (t *SearchAssetsTool) Execute(ctx context.Context, input json.RawMessage) (
 
 type GetTaskInsightTool struct {
 	TenantID string
+	Scope    CopilotToolScope
 }
 
 func (t *GetTaskInsightTool) Name() string {
@@ -163,7 +165,8 @@ func (t *GetTaskInsightTool) Execute(ctx context.Context, input json.RawMessage)
 		return nil, err
 	}
 
-	query := db.DB.WithContext(ctx).Where("tenant_id = ?", t.TenantID)
+	tenantID := t.Scope.effectiveTenantID(t.TenantID)
+	query := t.Scope.applyProjectScope(db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID))
 	if taskID := strings.TrimSpace(args.TaskID); taskID != "" {
 		query = query.Where("id = ?", taskID)
 	} else {
@@ -420,6 +423,7 @@ func buildWorkflowRecommendations(productName, pocName string, products []string
 
 type ExplainVulnerabilityTool struct {
 	TenantID string
+	Scope    CopilotToolScope
 }
 
 func (t *ExplainVulnerabilityTool) Name() string {
@@ -470,7 +474,7 @@ func (t *ExplainVulnerabilityTool) Execute(ctx context.Context, input json.RawMe
 		return nil, err
 	}
 	limit := clampToolLimit(args.Limit, 5, 12)
-	query := db.DB.WithContext(ctx).Model(&db.Vulnerability{}).Where("tenant_id = ?", t.TenantID)
+	query := t.Scope.applyProjectScope(db.DB.WithContext(ctx).Model(&db.Vulnerability{}).Where("tenant_id = ?", t.Scope.effectiveTenantID(t.TenantID)))
 	if args.VulnerabilityID > 0 {
 		query = query.Where("id = ?", args.VulnerabilityID)
 	}
@@ -609,6 +613,7 @@ func (t *AnalyzeNodeCapacityTool) Execute(ctx context.Context, input json.RawMes
 
 type SuggestDictionaryStrategyTool struct {
 	TenantID string
+	Scope    CopilotToolScope
 }
 
 func (t *SuggestDictionaryStrategyTool) Name() string {
@@ -652,11 +657,12 @@ func (t *SuggestDictionaryStrategyTool) Execute(ctx context.Context, input json.
 	product := strings.TrimSpace(args.ProductName)
 	target := strings.TrimSpace(args.Target)
 
-	assets := loadAssetStrategySamples(ctx, t.TenantID, product, target, limit)
-	fingerprints := loadFingerprintProducts(ctx, t.TenantID, product, target, limit)
-	dirRules := loadDirRuleSamples(ctx, t.TenantID, product, limit)
-	pocRules := loadPocStrategySamples(ctx, t.TenantID, product, limit)
-	workflowRules := loadWorkflowStrategySamples(ctx, t.TenantID, product, limit)
+	tenantID := t.Scope.effectiveTenantID(t.TenantID)
+	assets := loadAssetStrategySamples(ctx, tenantID, t.Scope, product, target, limit)
+	fingerprints := loadFingerprintProducts(ctx, tenantID, t.Scope, product, target, limit)
+	dirRules := loadDirRuleSamples(ctx, tenantID, product, limit)
+	pocRules := loadPocStrategySamples(ctx, tenantID, product, limit)
+	workflowRules := loadWorkflowStrategySamples(ctx, tenantID, product, limit)
 	suggestions := buildDictionarySuggestions(product, assets, fingerprints, dirRules, pocRules, workflowRules)
 
 	return map[string]interface{}{
@@ -740,38 +746,8 @@ func (t *DetectWorkflowConflictsTool) Execute(ctx context.Context, input json.Ra
 	}, nil
 }
 
-func nodeCapacityWarnings(node db.Node, lastBeatAgeSec int64) []string {
-	var warnings []string
-	if !strings.EqualFold(node.Status, "Alive") {
-		warnings = append(warnings, "节点非在线状态")
-	}
-	if node.Capacity > 0 && node.RunningTasks >= node.Capacity {
-		warnings = append(warnings, "运行任务数已达到或超过容量")
-	}
-	if node.CPUUsage >= 85 {
-		warnings = append(warnings, "CPU 使用率偏高")
-	}
-	if node.MemUsage >= 85 {
-		warnings = append(warnings, "内存使用率偏高")
-	}
-	if lastBeatAgeSec > 120 {
-		warnings = append(warnings, "心跳延迟超过 120 秒")
-	}
-	if node.Version == "" {
-		warnings = append(warnings, "Agent 版本未知，可能影响调试或规则能力判断")
-	}
-	return warnings
-}
-
-func capacityUtilization(running, capacity int) float64 {
-	if capacity <= 0 {
-		return 0
-	}
-	return float64(running) / float64(capacity)
-}
-
-func loadAssetStrategySamples(ctx context.Context, tenantID, product, target string, limit int) []map[string]interface{} {
-	query := db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID)
+func loadAssetStrategySamples(ctx context.Context, tenantID string, scope CopilotToolScope, product, target string, limit int) []map[string]interface{} {
+	query := scope.applyProjectScope(db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID))
 	if product != "" {
 		like := "%" + strings.ToLower(product) + "%"
 		query = query.Where("LOWER(service) LIKE ? OR LOWER(title) LIKE ? OR LOWER(tags) LIKE ?", like, like, like)
@@ -799,8 +775,8 @@ func loadAssetStrategySamples(ctx context.Context, tenantID, product, target str
 	return out
 }
 
-func loadFingerprintProducts(ctx context.Context, tenantID, product, target string, limit int) []string {
-	query := db.DB.WithContext(ctx).Model(&db.FingerprintHit{}).Where("tenant_id = ? AND product_name <> ''", tenantID)
+func loadFingerprintProducts(ctx context.Context, tenantID string, scope CopilotToolScope, product, target string, limit int) []string {
+	query := scope.applyProjectScope(db.DB.WithContext(ctx).Model(&db.FingerprintHit{}).Where("tenant_id = ? AND product_name <> ''", tenantID))
 	if product != "" {
 		query = query.Where("LOWER(product_name) LIKE ?", "%"+strings.ToLower(product)+"%")
 	}

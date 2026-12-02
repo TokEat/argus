@@ -237,6 +237,14 @@ func (c *Controller) rerouteStale(ctx context.Context) error {
 
 // releaseRouting clears a routing reservation after a failed push so a later
 // pass retries from a clean unrouted state.
+func scopedControllerNodeQuery(store *gorm.DB, tenantID string) *gorm.DB {
+	tid := strings.TrimSpace(tenantID)
+	if tid == "" || tid == "default" {
+		return store.Where("(tenant_id = ? OR tenant_id = '' OR tenant_id IS NULL)", "default")
+	}
+	return store.Where("tenant_id = ?", tid)
+}
+
 func (c *Controller) releaseRouting(id, tenantID, agentID string) {
 	if err := c.db.Model(&db.SubTask{}).
 		Where("id = ? AND tenant_id = ? AND routed_agent_id = ?", id, tenantID, agentID).
@@ -246,14 +254,13 @@ func (c *Controller) releaseRouting(id, tenantID, agentID string) {
 }
 
 // selectAgent picks the least-loaded alive, selector-matching agent with free
-// capacity. exclude optionally removes agents from consideration (re-route).
-// inflight carries routed-but-unclaimed counts per agent so scoring reflects
-// work already committed this pass; effective load is RunningTasks+inflight.
-// Agent tenancy is not a routing boundary here, matching the global shared
-// queues used by the legacy pull model.
+// capacity within the subtask's tenant scope. exclude optionally removes agents
+// from consideration (re-route). inflight carries routed-but-unclaimed counts
+// per agent so scoring reflects work already committed this pass; effective
+// load is RunningTasks+inflight.
 func (c *Controller) selectAgent(sub *db.SubTask, exclude map[string]bool, inflight map[string]int64) string {
 	var nodes []db.Node
-	if err := c.db.Where("status = ?", "Alive").Find(&nodes).Error; err != nil {
+	if err := scopedControllerNodeQuery(c.db, sub.TenantID).Where("status = ?", "Alive").Find(&nodes).Error; err != nil {
 		log.Printf("[DispatchCtl] load alive nodes failed: %v", err)
 		return ""
 	}

@@ -678,8 +678,8 @@ func listAIToolInvocations(c *gin.Context) {
 	limit := clampQueryInt(c.Query("limit"), 50, 1, 200)
 	offset := clampQueryInt(c.Query("offset"), 0, 0, 10000)
 	query := db.DB.Model(&db.AIToolInvocation{}).Where("tenant_id = ?", currentTenantID(c))
-	if role := c.GetString("role"); role != "admin" {
-		query = query.Where("user_id = ?", c.GetString("user_id"))
+	if !currentUserIsAdmin(c) {
+		query = query.Where("user_id = ?", currentUserID(c))
 	}
 	if module := strings.TrimSpace(c.Query("module")); module != "" {
 		query = query.Where("module = ?", module)

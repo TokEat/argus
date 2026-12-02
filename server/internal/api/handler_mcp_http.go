@@ -96,10 +96,10 @@ func bearerToken(header string) string {
 
 func applyJWTClaims(c *gin.Context, claims jwt.MapClaims) {
 	c.Set("tenant", claims["tenant_id"])
-	if role, ok := claims["role"].(string); ok {
-		c.Set("role", role)
+	if role, ok := claims["role"].(string); ok && strings.TrimSpace(role) != "" {
+		c.Set("role", strings.TrimSpace(role))
 	} else {
-		c.Set("role", "admin")
+		c.Set("role", "viewer")
 	}
 	if uid, ok := claims["user_id"].(string); ok {
 		c.Set("user_id", uid)

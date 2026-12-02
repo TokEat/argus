@@ -257,7 +257,7 @@ func globalAIChat(c *gin.Context) {
 	pageContext := compactPageContext(req.PageContext)
 	module := resolveCopilotModule(pageContext)
 	profile := resolveCopilotProfile(module)
-	registerCopilotTools(agent, profile.Tools, currentTenantID(c))
+	registerCopilotToolsWithScope(agent, profile.Tools, newCopilotToolScope(c, module))
 
 	// Prepend System Prompt
 	finalMessages := []aipkg.ChatMessage{
@@ -303,26 +303,38 @@ func resolveCopilotModule(pageContext map[string]interface{}) string {
 }
 
 func registerCopilotTools(agent *aipkg.Agent, toolNames []string, tenantID string) {
+	registerCopilotToolsWithScope(agent, toolNames, CopilotToolScope{
+		TenantID: normalizeTenantID(tenantID),
+		IsAdmin:  true,
+	})
+}
+
+func registerCopilotToolsWithScope(agent *aipkg.Agent, toolNames []string, scope CopilotToolScope) {
+	tenantID := scope.effectiveTenantID("default")
 	for _, name := range toolNames {
+		var tool aipkg.Tool
 		switch name {
 		case "argus_docs":
-			agent.RegisterTool(&aipkg.QueryArgusDocsTool{})
+			tool = &aipkg.QueryArgusDocsTool{}
 		case "sandbox_debug":
-			agent.RegisterTool(&RunSandboxDebugTool{TenantID: tenantID})
+			tool = &RunSandboxDebugTool{TenantID: tenantID}
 		case "asset_search":
-			agent.RegisterTool(&SearchAssetsTool{TenantID: tenantID})
+			tool = &SearchAssetsTool{TenantID: tenantID, Scope: scope}
 		case "task_insight":
-			agent.RegisterTool(&GetTaskInsightTool{TenantID: tenantID})
+			tool = &GetTaskInsightTool{TenantID: tenantID, Scope: scope}
 		case "workflow_recommend":
-			agent.RegisterTool(&RecommendWorkflowRulesTool{TenantID: tenantID})
+			tool = &RecommendWorkflowRulesTool{TenantID: tenantID}
 		case "vulnerability_explain":
-			agent.RegisterTool(&ExplainVulnerabilityTool{TenantID: tenantID})
+			tool = &ExplainVulnerabilityTool{TenantID: tenantID, Scope: scope}
 		case "node_capacity":
-			agent.RegisterTool(&AnalyzeNodeCapacityTool{TenantID: tenantID})
+			tool = &AnalyzeNodeCapacityTool{TenantID: tenantID}
 		case "dict_strategy":
-			agent.RegisterTool(&SuggestDictionaryStrategyTool{TenantID: tenantID})
+			tool = &SuggestDictionaryStrategyTool{TenantID: tenantID, Scope: scope}
 		case "workflow_conflicts":
-			agent.RegisterTool(&DetectWorkflowConflictsTool{TenantID: tenantID})
+			tool = &DetectWorkflowConflictsTool{TenantID: tenantID}
+		}
+		if tool != nil {
+			agent.RegisterTool(wrapAuditedCopilotTool(scope, tool))
 		}
 	}
 }

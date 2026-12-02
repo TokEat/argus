@@ -149,7 +149,7 @@ func extractHost(target string) string {
 }
 
 func getProfiles(c *gin.Context) {
-	tenantID := c.GetString("tenant")
+	tenantID := currentTenantID(c)
 	page := 1
 	pageSize := 20
 	if p := c.Query("page"); p != "" {

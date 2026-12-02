@@ -298,20 +298,34 @@ func (e *Executor) rescanOtherNode(ctx context.Context, ev *db.EgressBanEvent) (
 	return note, nil
 }
 
+var sentinelRescanTerminalStatuses = []string{
+	"Failed", "FAILED", "Timeout", "TIMEOUT",
+	"Succeeded", "SUCCEEDED", "Done", "DONE", "Completed", "COMPLETED", "Finished", "FINISHED",
+}
+
+func scopedSentinelTenantFilter(store *gorm.DB, tenantID string) *gorm.DB {
+	tid := normalizeSentinelTenantID(tenantID)
+	if tid == "default" {
+		return store.Where("(tenant_id = ? OR tenant_id = '' OR tenant_id IS NULL)", "default")
+	}
+	return store.Where("tenant_id = ?", tid)
+}
+
 // findRescanSubTask locates the terminal attempt covering the event's scope:
 // the exact sub task when recorded, else the newest finished attempt whose
 // chunk contains the target host.
 func (e *Executor) findRescanSubTask(ev *db.EgressBanEvent) (*db.SubTask, error) {
 	var sub db.SubTask
 	if ev.SubTaskID != "" {
-		if err := e.DB.Where("id = ?", ev.SubTaskID).First(&sub).Error; err == nil {
-			if sub.Status == "Running" || sub.Status == "Dispatching" {
+		if err := scopedSentinelTenantFilter(e.DB, ev.TenantID).Where("id = ?", ev.SubTaskID).First(&sub).Error; err == nil {
+			if !db.IsTerminalAttemptStatus(sub.Status) {
 				return nil, errors.New("attempt still in flight")
 			}
 			return &sub, nil
 		}
 	}
-	q := e.DB.Where("root_task_id = ? AND status IN ? AND chunk_targets <> ''", ev.RootTaskID, []string{"Failed", "Timeout", "Succeeded"})
+	q := scopedSentinelTenantFilter(e.DB, ev.TenantID).
+		Where("root_task_id = ? AND status IN ? AND chunk_targets <> ''", ev.RootTaskID, sentinelRescanTerminalStatuses)
 	if ev.Host != "" {
 		q = q.Where("chunk_targets LIKE ?", "%"+ev.Host+"%")
 	}
@@ -319,14 +333,14 @@ func (e *Executor) findRescanSubTask(ev *db.EgressBanEvent) (*db.SubTask, error)
 	if err := q.First(&sub).Error; err != nil {
 		return nil, err
 	}
-	if sub.Status == "Running" || sub.Status == "Dispatching" {
+	if !db.IsTerminalAttemptStatus(sub.Status) {
 		return nil, errors.New("attempt still in flight")
 	}
 	return &sub, nil
 }
 
-// pickCleanAgent returns the least-loaded claimable agent that is not the
-// banned one and not in active ban memory for this target.
+// pickCleanAgent returns the least-loaded claimable agent within the event's
+// tenant that is not the banned one and not in active ban memory for this target.
 func (e *Executor) pickCleanAgent(ev *db.EgressBanEvent) (string, error) {
 	var bannedAgents []string
 	if ev.AgentID != "" {
@@ -337,7 +351,7 @@ func (e *Executor) pickCleanAgent(ev *db.EgressBanEvent) (string, error) {
 	}
 	if err := e.DB.Model(&db.NodeBan{}).
 		Select("agent_id").
-		Where("tenant_id = ? AND target = ? AND agent_id <> '' AND (cooldown_until IS NULL OR cooldown_until > ?)", ev.TenantID, ev.Target, e.now()).
+		Where("tenant_id = ? AND target = ? AND agent_id <> '' AND (cooldown_until IS NULL OR cooldown_until > ?)", normalizeSentinelTenantID(ev.TenantID), ev.Target, e.now()).
 		Scan(&rows).Error; err != nil {
 		return "", err
 	}
@@ -345,7 +359,7 @@ func (e *Executor) pickCleanAgent(ev *db.EgressBanEvent) (string, error) {
 		bannedAgents = append(bannedAgents, r.AgentID)
 	}
 
-	q := e.DB.Model(&db.Node{}).
+	q := scopedSentinelTenantFilter(e.DB.Model(&db.Node{}), ev.TenantID).
 		Select("agent_id").
 		Where("(status = '' OR status = 'Alive' OR status IS NULL)")
 	if len(bannedAgents) > 0 {

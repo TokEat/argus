@@ -235,3 +235,38 @@ func TestControllerLeavesRoutedTaskWhenAgentOnlineAndFresh(t *testing.T) {
 		t.Fatalf("online+fresh routing must be preserved, got %q", got)
 	}
 }
+
+func TestControllerDoesNotRouteAcrossTenants(t *testing.T) {
+	store := setupDispatchTestDB(t)
+	notifier := &fakeNotifier{online: map[string]bool{"agent-tenant-b": true, "agent-tenant-a": true}}
+	c := newControllerForTest(t, store, notifier)
+
+	if err := store.Create(&db.Node{
+		AgentID: "agent-tenant-b", TenantID: "tenant-b", Status: "Alive",
+		Tags: `{"target_type":"ip"}`, Capacity: 8, RunningTasks: 0,
+		LastBeat: c.now().Add(-10 * time.Second).UnixMilli(),
+	}).Error; err != nil {
+		t.Fatalf("seed tenant-b node: %v", err)
+	}
+	if err := store.Create(&db.Node{
+		AgentID: "agent-tenant-a", TenantID: "tenant-a", Status: "Alive",
+		Tags: `{"target_type":"ip"}`, Capacity: 2, RunningTasks: 1,
+		LastBeat: c.now().Add(-10 * time.Second).UnixMilli(),
+	}).Error; err != nil {
+		t.Fatalf("seed tenant-a node: %v", err)
+	}
+	if err := store.Create(&db.SubTask{
+		ID: "sub-tenant-a", TenantID: "tenant-a", Status: "Dispatching",
+		ChunkTargets: `["10.0.0.1"]`, Config: `{}`,
+		DispatchStrategy: string(scanpolicy.DispatchStrategyControllerPush),
+	}).Error; err != nil {
+		t.Fatalf("seed tenant-a subtask: %v", err)
+	}
+
+	if err := c.dispatchNew(context.Background()); err != nil {
+		t.Fatalf("dispatchNew: %v", err)
+	}
+	if got := reloadSubTask(t, store, "sub-tenant-a").RoutedAgentID; got != "agent-tenant-a" {
+		t.Fatalf("expected tenant-a subtask routed only to agent-tenant-a, got %q", got)
+	}
+}

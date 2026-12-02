@@ -48,12 +48,20 @@ var permissionRules = map[string]string{
 
 	"GET:/nodes":                          "viewer",
 	"GET:/vulns":                          "viewer",
+	"GET:/vulns/*":                        "viewer",
+	"POST:/vulns/*/ai-review":             "operator",
+	"PATCH:/vulns/*/ai-review":            "operator",
 	"GET:/assets":                         "viewer",
+	"GET:/assets/*/lineage":               "viewer",
 	"GET:/fingerprints":                   "viewer",
+	"GET:/fingerprints/*/lineage":         "viewer",
 	"GET:/domains":                        "viewer",
+	"GET:/crawl-site-candidates":          "viewer",
+	"GET:/sensitive-findings":             "viewer",
 	"GET:/profiles":                       "viewer",
 	"GET:/poc-rules":                      "viewer",
 	"GET:/active-fingerprint-rules":       "viewer",
+	"POST:/active-fingerprint-rules/inspect": "operator",
 	"POST:/exp-egress-routes":             "operator",
 	"DELETE:/exp-egress-routes/*":         "operator",
 	"GET:/exp-egress-audits":              "admin",
@@ -128,6 +136,10 @@ var permissionRules = map[string]string{
 	"POST:/projects/*/credential-dictionaries":             "operator",
 	"POST:/projects/*/credential-dictionaries/*/revisions": "operator",
 	"DELETE:/projects/*/credential-dictionaries/*":         "operator",
+	"GET:/projects/*/subdomain-dictionaries":               "viewer",
+	"POST:/projects/*/subdomain-dictionaries":              "operator",
+	"POST:/projects/*/subdomain-dictionaries/*/revisions":  "operator",
+	"DELETE:/projects/*/subdomain-dictionaries/*":          "operator",
 	"POST:/credential-findings/*/reveal":                   "admin",
 	"GET:/tasks/*/credential-findings":                     "viewer",
 	"POST:/tasks/validate-targets":                         "operator",
@@ -158,6 +170,16 @@ var permissionRules = map[string]string{
 	"POST:/ai/chat":                                        "operator",
 	"POST:/ai/actions/confirm":                             "operator",
 	"GET:/ai/copilot/prompts":                              "operator",
+	"GET:/ai/tool-invocations":                             "operator",
+	"GET:/ai/triage/config":                                "admin",
+	"PUT:/ai/triage/config":                                "admin",
+	"GET:/ai/content/config":                               "admin",
+	"PUT:/ai/content/config":                               "admin",
+	"GET:/sentinel/events":                                 "operator",
+	"POST:/sentinel/events/*/execute":                      "operator",
+	"POST:/sentinel/events/*/dismiss":                      "operator",
+	"GET:/sentinel/config":                                 "operator",
+	"PUT:/sentinel/config":                                 "admin",
 	"GET:/agent-logs/summary":                              "operator",
 	"GET:/agent-logs/retention":                            "operator",
 	"PUT:/agent-logs/retention":                            "admin",
@@ -234,11 +256,10 @@ func RBACMiddleware() gin.HandlerFunc {
 			}
 		}
 
-		// 从 context 获取角色（由 TenantMiddleware 注入）
+		// 从 context 获取角色（由 TenantMiddleware 注入）；缺失时 fail-closed 降级为 viewer。
 		role, exists := c.Get("role")
 		if !exists {
-			// 兼容旧版本：未设置角色时默认 admin
-			role = "admin"
+			role = "viewer"
 		}
 
 		roleStr, ok := role.(string)
@@ -419,7 +440,23 @@ func matchPermission(method string, path string) string {
 	}
 	if len(candidates) > 0 {
 		sort.Slice(candidates, func(i, j int) bool {
-			return len(candidates[i].pattern) > len(candidates[j].pattern)
+			leftParts := strings.Count(strings.Trim(candidates[i].pattern, "/"), "/") + 1
+			rightParts := strings.Count(strings.Trim(candidates[j].pattern, "/"), "/") + 1
+			if leftParts != rightParts {
+				return leftParts > rightParts
+			}
+			leftWildcards := strings.Count(candidates[i].pattern, "*")
+			rightWildcards := strings.Count(candidates[j].pattern, "*")
+			if leftWildcards != rightWildcards {
+				return leftWildcards < rightWildcards
+			}
+			if len(candidates[i].pattern) != len(candidates[j].pattern) {
+				return len(candidates[i].pattern) > len(candidates[j].pattern)
+			}
+			if roleHierarchy[candidates[i].role] != roleHierarchy[candidates[j].role] {
+				return roleHierarchy[candidates[i].role] > roleHierarchy[candidates[j].role]
+			}
+			return candidates[i].pattern < candidates[j].pattern
 		})
 		return candidates[0].role
 	}
