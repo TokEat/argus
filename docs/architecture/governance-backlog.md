@@ -17,9 +17,9 @@
 | **Batch 6** | ✅ 已完成 | Server 权限、租户隔离与审计加固：Copilot 工具项目级授权隔离 + `AIToolInvocation` 审计落库、`TenantMiddleware` 拦截封禁 MCP Token、`dispatch`/`sentinel` 租户隔离、缺省角色 fail-closed、RBAC 确定性匹配与路由完整性契约测试 | `cd server && go test -race ./internal/api/... ./internal/dispatch/... ./internal/sentinel/...` | `2b8903e` |
 | **Batch 7** | ✅ 已完成 | Server 数据与运行时健壮性：闭合 `deploy/db` 迁移版本链与 `VerifyDatabaseReady` 漏检、修复 `task_backoff` 随机数竞态、修复 `BatchWriter` Upsert 与孤儿租户回退、修正 `lockRetryableSubTask` 锁序、补齐 `scheduler` 内存队列 `deliveryID`/NACK 与 RabbitMQ 安全探测、统一节点租约回收重签 `CredentialBundle` | `cd server && go test -race` + 临时 PostgreSQL 容器 `db-verify` 通过 | `b01e8aa` |
 | **Batch 8** | ✅ 已完成 | Server 重复实现归一：合并 6 套 API/DB 幂等账本内核、收敛 4 套规则草稿/审批写路径与 `ArsenalEvent` 审计、建立单一 `YakshaURL` 注入修复内嵌 `/mcp`、统一在线调试会话服务、解耦 `api` 对 `cloud/aliyun` 具体类型的直接依赖 | 净减数百行重复样板，修复 `task_append` 并发重放 500 → 409 与 `retryTask` 错误码 | `6720565` |
-| **Batch 9** | ✅ 已完成 | Server 超大文件深模块拆解：`db/db.go`、`db/rule_catalog.go`、`grpc/server.go`、`cloud/aliyun/ecs.go` 及 `api/` 下剩余超标业务与测试文件 | Server 全部 Go 文件降至 800 行阈值内并移出 `.source-size-baseline`（Go 债务清零） | 已提交 |
-| **Batch 10** | 🔄 进行中 | Frontend 核心通信与状态归一：修复 `connectWebSocket` 重连泄漏、修复 `normalizeTaskStatus` 脉冲失效、类型化 `request.ts` + 统一错误提取/上传/下载/SSE/路径编码、建立 `Session` 与项目同步模块、停止未授权 `GlobalAIProvider` 轮询、按领域拆分 `api.ts` 与 `typings.d.ts` | `npm --prefix server-ui run test -- --run` + `tsc -b` 零错误 | - |
-| **Batch 11** | ⏳ 待执行 | Frontend 设计系统收敛与超大页面拆解：移除外网字体阻塞、统一 `constants/severity.ts`、休眠感知 `NetworkCanvas`、修复全部 16 处 Hook 告警并开启生产 `no-explicit-any`、启用路由 `React.lazy`、拆解全部超 700 行前端页面/组件并扩展 `AppSmoke` | 前端全部 `.ts/.tsx` 文件降至 700 行内，`npm run lint` 0 error / 0 warning | - |
+| **Batch 9** | ✅ 已完成 | Server 超大文件深模块拆解：`db/db.go`、`db/rule_catalog.go`、`grpc/server.go`、`cloud/aliyun/ecs.go` 及 `api/` 下剩余超标业务与测试文件 | Server 全部 Go 文件降至 800 行阈值内并移出 `.source-size-baseline`（Go 债务清零） | `907fb26` |
+| **Batch 10** | ✅ 已完成 | Frontend 核心通信与状态归一：修复 `connectWebSocket` 重连泄漏、修复 `normalizeTaskStatus` 脉冲失效、类型化 `request.ts` + 统一错误提取/上传/下载/SSE/路径编码、建立 `session.ts` 与项目同步模块、停止未授权 `GlobalAIProvider` 轮询、按领域拆分 `api.ts` 与 `typings.d.ts` | 37 测试集 222 单测 + `tsc -b && vite build` 全绿 | 已提交 |
+| **Batch 11** | 🔄 进行中 | Frontend 设计系统收敛与超大页面拆解：移除外网字体阻塞、统一 `constants/severity.ts`、休眠感知 `NetworkCanvas`、修复全部 Hook 告警并开启生产 `no-explicit-any`、启用路由 `React.lazy`、拆解全部剩余 11 个超 700 行前端文件并扩展 `AppSmoke` | 前端全部 `.ts/.tsx` 文件降至 700 行内（`.source-size-baseline` 清零），`npm run lint` 0 error / 0 warning | - |
 | **Batch 12** | ⏳ 待执行 | 架构防回归固化与全链路收官验证：`.source-size-baseline` 清零验证、跨模块架构依赖边界自动测试、独立子智能体全量只读复审、全套 CI 门禁与数据库验证闭环 | `.source-size-baseline` 0 例外，`make ci` + `db-verify` 全绿 | - |
 
 ---
@@ -83,3 +83,12 @@
   4. **API 控制器与测试拆解**：按业务子域将 `ai_tools.go`（+ `ai_tools_strategy.go`）、`handler_mcp_rule.go`（+ `handler_mcp_rule_context.go`）、`handler_results.go`（+ `handler_results_profiles.go`）、`handler_tasks.go`（+ `handler_tasks_query.go`）、`risk_validation_preview.go`（+ `risk_validation_estimate.go`）、`task_input.go`（+ `task_target_classify.go`）及对应测试集（`handler_mcp_debug_test.go`、`router_lifecycle_rbac_test.go`、`router_revisions_build_test.go`、`router_logs_copilot_test.go`、`scan_stage_pipeline_test.go`）全部拆解至 800 行阈值以内。
   5. **基线清零**：从 `.source-size-baseline` 移除全部剩余 15 个 Server 条目（28 → 13），实现全仓库 **Go 源码文件零体积豁免**。
 - **验证**：`cd server && go test ./...`（全部 18 个包通过）、`make source-size-check`、`make brand-check` 全部通过。
+
+### Batch 10 — Frontend 核心通信协议、会话状态与领域客户端归一
+- **措施**：
+  1. **单一权威会话与项目状态（`src/utils/session.ts`）**：收敛原本散落在 14 个组件/服务文件中的裸 `localStorage` 会话（`token`、`tenant_id`、`user_id`、`username`）与活动项目（`active_project_id`）读写；支持从 JWT 载荷回退提取 `user_id`/`username`（修复 Copilot `_identity` 用户标识为空的问题），并通过 `argus:session-changed` / `argus:active-project-changed` 自定义事件驱动跨组件即时同步。
+  2. **任务状态强类型化与脉冲修复（`src/utils/taskStatus.ts`）**：将 `normalizeTaskStatus` 返回值收紧为 `TaskState` 联合类型，修复 `TaskManagement.tsx` 中 `normalized === 'Running'` 大小写失配导致运行态实时发现脉冲永不生效的缺陷。
+  3. **通信基础设施归一（`request.ts` / `ws.ts` / `sse.ts`）**：为 `request.ts` 提供 `TypedHttpClient` 强类型接口、统一错误提取（`extractErrorMsg`）、带 401 守护的二进制下载（`downloadAuthorizedBlob`，消除空令牌 `Bearer null` 请求头）与分片表单上传（`uploadAuthorizedFormData`）；重写 `ws.ts` 修复重连后 `ws.close()` 无法关闭新连接及未清理退避定时器的句柄泄漏，并在每次重连时读取最新令牌；提取 `sse.ts` 统一 `GlobalAIChatDrawer` 与 `aiAnalyzeArsenalStream` 的流式解析，修复跨帧 `currentEvent` 残留问题。
+  4. **后台轮询与推送风暴治理**：在 `GlobalAIContext` 中阻止未登录态（`/login`）及无权限角色（`viewer`）的 30s 后台轮询；为 `Dashboard` WebSocket 消息刷新增加 500ms 尾随防抖，消除高频扫描消息触发的并发 HTTP 刷新风暴。
+  5. **超大 API 与类型文件领域拆解**：将 `services/api.ts`（1511 行）拆解为 `services/api/{auth,projects,tasks,results,arsenal,ai,cloud,exp}.ts` 8 个领域模块并保留轻量 Barrel 兼容重导出；将 `services/typings.d.ts`（1682 行）拆分为 `typings.d.ts`、`task-typings.d.ts`、`result-typings.d.ts`、`arsenal-ai-typings.d.ts`、`cloud-typings.d.ts`（基线豁免由 13 降至 11）。
+- **验证**：`npm --prefix server-ui run lint`（0 error）、`npm --prefix server-ui run test -- --run`（37 测试集 222 用例全绿）、`npm --prefix server-ui run build`、`make source-size-check`、`make brand-check` 全部通过。

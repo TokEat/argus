@@ -6,16 +6,14 @@
 # - Listed files may not exceed their recorded ceiling.
 # - Listed files that shrink must tighten their ceiling; files <= threshold or
 #   deleted must be removed from this file immediately.
-server-ui/src/components/GlobalAIChatDrawer.tsx 1431
+server-ui/src/components/GlobalAIChatDrawer.tsx 1381
 server-ui/src/pages/AIConfig.tsx 1187
 server-ui/src/pages/AssetDiscovery.test.tsx 734
-server-ui/src/pages/AssetDiscovery.tsx 850
+server-ui/src/pages/AssetDiscovery.tsx 843
 server-ui/src/pages/TaskManagement.test.tsx 1139
-server-ui/src/pages/TaskManagement.tsx 1071
+server-ui/src/pages/TaskManagement.tsx 1059
 server-ui/src/pages/TaskResults.test.tsx 743
 server-ui/src/pages/TaskResults.tsx 1879
 server-ui/src/pages/config/ArsenalRuleDebugPanel.tsx 764
 server-ui/src/pages/config/ExploitConfig.tsx 809
 server-ui/src/pages/config/PocConfig.tsx 728
-server-ui/src/services/api.ts 1511
-server-ui/src/services/typings.d.ts 1682

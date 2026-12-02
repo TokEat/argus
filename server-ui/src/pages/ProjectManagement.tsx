@@ -22,6 +22,7 @@ import {
 } from '../services/api';
 import ProjectDataImportModal from '../components/ProjectDataImportModal';
 import { canAccessRole, getCurrentUserRole } from '../utils/auth';
+import { clearActiveProjectIfMatches, setActiveProjectId } from '../utils/session';
 import dayjs from 'dayjs';
 import NetworkCanvas from '../components/NetworkCanvas';
 
@@ -105,7 +106,7 @@ const ProjectManagement: React.FC = () => {
             });
 
             message.success('项目创建成功');
-            localStorage.setItem('active_project_id', created.ID);
+            setActiveProjectId(created.ID);
             setCreateOpen(false);
             form.resetFields();
             await fetchProjects();
@@ -130,10 +131,7 @@ const ProjectManagement: React.FC = () => {
             message.success(`项目已${actionLabel}`);
             // 如果当前活动项目被归档，清除选择
             if (newStatus === 'archived') {
-                const activeProjectId = localStorage.getItem('active_project_id');
-                if (activeProjectId === project.ID) {
-                    localStorage.removeItem('active_project_id');
-                }
+                clearActiveProjectIfMatches(project.ID);
             }
             await fetchProjects();
         } catch (error) {
@@ -169,10 +167,7 @@ const ProjectManagement: React.FC = () => {
             await deleteProject(deleteTarget.ID);
             message.success('项目已软删除');
             // 清除活动项目
-            const activeProjectId = localStorage.getItem('active_project_id');
-            if (activeProjectId === deleteTarget.ID) {
-                localStorage.removeItem('active_project_id');
-            }
+            clearActiveProjectIfMatches(deleteTarget.ID);
             setDeleteModalOpen(false);
             setDeleteTarget(null);
             await fetchProjects();

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Drawer, Input, Button, Spin, Tag, Typography, App } from 'antd';
 import { DeleteOutlined, RadarChartOutlined, RobotOutlined, SecurityScanOutlined, SendOutlined, StopOutlined } from '@ant-design/icons';
 import type { AIEditableTarget, CopilotRequestContext, PageContext } from '../contexts/GlobalAIContext';
-import { confirmCopilotAction } from '../services/api';
+import { confirmCopilotAction, streamCopilotChat } from '../services/api';
 
 const { Text } = Typography;
 
@@ -423,138 +423,88 @@ const GlobalAIChatDrawer: React.FC<GlobalAIChatDrawerProps> = ({ visible, onClos
         setLoading(true);
         setStreamingContent('');
 
-        const token = localStorage.getItem('token') || '';
         let assistantContent = '';
         const pendingActions: API.CopilotPendingAction[] = [];
         const controller = new AbortController();
         abortRef.current = controller;
+        let failed = false;
 
-        try {
-            const resp = await fetch('/api/v1/ai/chat', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
+        const opened = await streamCopilotChat(
+            {
+                messages: updatedMessages
+                    .filter((item): item is ChatMessage & { role: 'user' | 'assistant' | 'system' } => item.role !== 'tool')
+                    .map(({ role, content }) => ({ role, content })),
+                page_context: copilotContext || pageContext,
+            },
+            {
+                onOpenError: () => {
+                    failed = true;
+                    msg.error('连接 AI 服务失败');
                 },
-                body: JSON.stringify({
-                    messages: updatedMessages
-                        .filter((item) => item.role !== 'tool')
-                        .map(({ role, content }) => ({ role, content })),
-                    page_context: copilotContext || pageContext,
-                }),
-                signal: controller.signal,
-            });
+                onToken: (content) => {
+                    assistantContent += content;
+                    setStreamingContent((prev) => prev + content);
+                },
+                onToolStart: (data) => {
+                    const id = data.id || `${Date.now()}-${data.name || 'tool'}`;
+                    setMessages((prev) => [
+                        ...prev,
+                        {
+                            role: 'tool',
+                            content: '',
+                            toolTrace: {
+                                id,
+                                name: data.name || 'unknown',
+                                args: data.args || '',
+                                status: 'running',
+                            },
+                        },
+                    ]);
+                },
+                onToolEnd: (data) => {
+                    const id = data.id || '';
+                    setMessages((prev) => {
+                        const index = id ? prev.findIndex((item) => item.toolTrace?.id === id) : findLastToolMessageIndex(prev);
+                        if (index < 0) return prev;
+                        return prev.map((item, itemIndex) => itemIndex === index ? {
+                            ...item,
+                            toolTrace: item.toolTrace ? {
+                                ...item.toolTrace,
+                                status: data.status === 'error' ? 'error' : 'done',
+                                result: data.result || '工具调用完毕',
+                                durationMs: data.duration_ms,
+                            } : item.toolTrace,
+                        } : item);
+                    });
+                },
+                onServerError: (message) => {
+                    failed = true;
+                    msg.error(`AI 错误: ${message}`);
+                },
+                onPendingAction: (action) => {
+                    pendingActions.push(action);
+                },
+                onNetworkError: () => {
+                    failed = true;
+                    msg.error('通信中断，请重试');
+                },
+            },
+            controller.signal,
+        );
 
-            if (!resp.ok || !resp.body) {
-                msg.error('连接 AI 服务失败');
-                setLoading(false);
-                abortRef.current = null;
-                return;
-            }
-
-            const reader = resp.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = '';
-            let currentEvent = '';
-            let failed = false;
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || '';
-
-                for (const line of lines) {
-                    if (line.startsWith('event: ')) {
-                        currentEvent = line.slice(7).trim();
-                    } else if (line.startsWith('data: ') && currentEvent) {
-                        const jsonStr = line.slice(6);
-                        try {
-                            const data = JSON.parse(jsonStr);
-                            if (currentEvent === 'token') {
-                                const content = data.content || '';
-                                assistantContent += content;
-                                setStreamingContent((prev) => prev + content);
-                            } else if (currentEvent === 'tool_start') {
-                                const id = data.id || `${Date.now()}-${data.name || 'tool'}`;
-                                setMessages((prev) => [
-                                    ...prev,
-                                    {
-                                        role: 'tool',
-                                        content: '',
-                                        toolTrace: {
-                                            id,
-                                            name: data.name || 'unknown',
-                                            args: data.args || '',
-                                            status: 'running',
-                                        },
-                                    },
-                                ]);
-                            } else if (currentEvent === 'tool_end') {
-                                const id = data.id || '';
-                                setMessages((prev) => {
-                                    const index = id ? prev.findIndex((item) => item.toolTrace?.id === id) : findLastToolMessageIndex(prev);
-                                    if (index < 0) return prev;
-                                    return prev.map((item, itemIndex) => itemIndex === index ? {
-                                        ...item,
-                                        toolTrace: item.toolTrace ? {
-                                            ...item.toolTrace,
-                                            status: data.status === 'error' ? 'error' : 'done',
-                                            result: data.result || '工具调用完毕',
-                                            durationMs: data.duration_ms,
-                                        } : item.toolTrace,
-                                    } : item);
-                                });
-                            } else if (currentEvent === 'error') {
-                                failed = true;
-                                msg.error(`AI 错误: ${data.message}`);
-                            } else if (currentEvent === 'pending_action') {
-                                pendingActions.push(data as API.CopilotPendingAction);
-                            }
-                        } catch (e) {
-                            console.error("Failed to parse SSE data", e);
-                        }
-                    }
-                }
-            }
-
-            setLoading(false);
-            abortRef.current = null;
-            if (!failed && assistantContent.trim()) {
-                const displayContent = stripPendingActionBlocks(assistantContent);
-                const proposedEdit = extractPocEdit(assistantContent, editableTarget) || extractExpEdit(assistantContent, editableTarget);
-                setMessages((prev) => [...prev, {
-                    role: 'assistant',
-                    content: displayContent || (pendingActions.length > 0 ? '我准备好了一个待确认动作。' : assistantContent),
-                    proposedEdit,
-                    pendingActions,
-                }]);
-            }
-            setStreamingContent('');
-
-        } catch (error) {
-            abortRef.current = null;
-            if ((error as Error)?.name === 'AbortError') {
-                if (assistantContent.trim()) {
-                    const displayContent = stripPendingActionBlocks(assistantContent);
-                    const proposedEdit = extractPocEdit(assistantContent, editableTarget) || extractExpEdit(assistantContent, editableTarget);
-                    setMessages((prev) => [...prev, {
-                        role: 'assistant',
-                        content: displayContent || (pendingActions.length > 0 ? '我准备好了一个待确认动作。' : assistantContent),
-                        proposedEdit,
-                        pendingActions,
-                    }]);
-                }
-                setStreamingContent('');
-                setLoading(false);
-                return;
-            }
-            console.error("SSE Error:", error);
-            msg.error("通信中断，请重试");
-            setLoading(false);
+        abortRef.current = null;
+        setLoading(false);
+        if (opened && !failed && assistantContent.trim()) {
+            const displayContent = stripPendingActionBlocks(assistantContent);
+            const proposedEdit = extractPocEdit(assistantContent, editableTarget) || extractExpEdit(assistantContent, editableTarget);
+            setMessages((prev) => [...prev, {
+                role: 'assistant',
+                content: displayContent || (pendingActions.length > 0 ? '我准备好了一个待确认动作。' : assistantContent),
+                proposedEdit,
+                pendingActions,
+            }]);
         }
+        setStreamingContent('');
     };
 
     const applyProposedEdit = (editKey: string, edit: ProposedEdit) => {

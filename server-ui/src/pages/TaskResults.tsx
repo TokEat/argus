@@ -21,9 +21,9 @@ import type { ColumnsType } from 'antd/es/table';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getVulns, getVulnFacets, getAssets, getAssetFacets, getFingerprintGroups, getAssetLineage, exportVulns, exportAssets, exportFingerprints, listCrawlSiteCandidates, listSensitiveFindings, revealCredentialFinding } from '../services/api';
 import { getCurrentUserRole } from '../utils/auth';
+import { getOptionalActiveProjectId } from '../utils/session';
 import { useAutoContext } from '../contexts/GlobalAIContext';
-import { AIVerdictTag } from '../components/VulnAITriagePanel';
-import VulnAITriagePanel from '../components/VulnAITriagePanel';
+import VulnAITriagePanel, { AIVerdictTag } from '../components/VulnAITriagePanel';
 import ContentFindingsPanel from '../components/tasks/ContentFindingsPanel';
 import ResultTable from '../components/tasks/ResultTable';
 import {
@@ -194,7 +194,7 @@ const TaskResults: React.FC = () => {
     const fetchVulnsPage = useCallback(async (page: number, pageSize: number, sortField?: string, sortOrder?: 'asc' | 'desc') => {
         setTabBusy('vulns', true);
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const sort = sortField ?? vulnSortRef.current.field;
             const order = sortOrder ?? vulnSortRef.current.order;
             const severity = vulnSeverityFilterRef.current.length > 0
@@ -235,7 +235,7 @@ const TaskResults: React.FC = () => {
     const fetchVulnFacets = useCallback(async () => {
         if (!taskId) return;
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
     const severity = vulnSeverityViewRef.current === 'info' ? 'info' : '!info';
             const facets = await getVulnFacets(taskId, {
                 projectId,
@@ -255,7 +255,7 @@ const TaskResults: React.FC = () => {
     const fetchAssetFacets = useCallback(async (kind: AssetKind) => {
         if (!taskId) return;
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const facets = await getAssetFacets(taskId, {
                 projectId,
                 kind,
@@ -289,7 +289,7 @@ const TaskResults: React.FC = () => {
     const fetchAssetsPage = useCallback(async (page: number, pageSize: number, kind: AssetKind) => {
         setTabBusy('assets', true);
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const res = await getAssets({
                 taskId, projectId, page, pageSize, kind,
                 search: assetSearchRef.current || undefined,
@@ -319,7 +319,7 @@ const TaskResults: React.FC = () => {
     const fetchFingerprintsPage = useCallback(async (page: number, pageSize: number, search = '', source: '' | FingerprintSource = '') => {
         setTabBusy('fingerprints', true);
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const res = await getFingerprintGroups({
                 taskId,
                 projectId,
@@ -350,7 +350,7 @@ const TaskResults: React.FC = () => {
     // 其请求失败不应导致整页结果空白，故单独捕获并计 0。
     const fetchContentTotals = useCallback(async (): Promise<number> => {
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const [crawl, sensitive] = await Promise.all([
                 listCrawlSiteCandidates({ taskId, projectId, page: 1, pageSize: 1 }),
                 listSensitiveFindings({ taskId, projectId, page: 1, pageSize: 1 }),
@@ -488,7 +488,7 @@ const TaskResults: React.FC = () => {
 
     const handleExport = async () => {
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             let blob: Blob;
             let filename: string;
             if (activeTab === 'assets') {
@@ -781,7 +781,7 @@ const TaskResults: React.FC = () => {
 
     // 扫描链路溯源：拉取资产链路并打开 Steps Drawer
     const openAssetLineage = async (asset: API.Asset) => {
-        const projectId = localStorage.getItem('active_project_id') || undefined;
+        const projectId = getOptionalActiveProjectId();
         if (!projectId) return;
         setLineageTitle(asset.Target);
         setLineageNodes([]);

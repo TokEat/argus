@@ -17,27 +17,15 @@ import {
     Tag,
     Tooltip,
     Typography,
+    type MenuProps,
 } from 'antd';
 import { ProCard } from '@ant-design/pro-components';
-import {
-    DeleteOutlined,
-    EyeOutlined,
-    InboxOutlined,
-    InfoCircleOutlined,
-    MoreOutlined,
-    PauseCircleOutlined,
-    PlayCircleOutlined,
-    PlusOutlined,
-    ReloadOutlined,
-    RocketOutlined,
-    StopOutlined,
-    UnorderedListOutlined,
-} from '@ant-design/icons';
+import { DeleteOutlined, EyeOutlined, InboxOutlined, InfoCircleOutlined, MoreOutlined, PauseCircleOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, RocketOutlined, StopOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import type { MenuProps } from 'antd';
 import { appendTargets, archiveTaskBatch, connectWebSocket, createTask, deleteTask, getTaskConfigRevisions, getTaskDetail, listProjects, listTasks, pauseTask, pauseTaskBatch, purgeTask, resumeTask, resumeTaskBatch, retryTask, retryTaskBatch, stopTask, stopTaskBatch } from '../services/api';
 import { isTaskCancellable, isTaskFailedLike, isTaskFinished, isTaskPausable, isTaskResumable, isTaskRetryable, normalizeTaskStatus } from '../utils/taskStatus';
 import { canAccessRole } from '../utils/auth';
+import { getActiveProjectId } from '../utils/session';
 import { useAutoContext } from '../contexts/GlobalAIContext';
 import NetworkCanvas from '../components/NetworkCanvas';
 import { scanPolicyInitialValues, type ScanPolicyFormValues } from '../components/tasks/ScanPolicyComposer';
@@ -87,7 +75,7 @@ const TaskManagement: React.FC = () => {
     const [form] = Form.useForm();
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
-    const globalProjectId = localStorage.getItem('active_project_id') || '';
+    const globalProjectId = getActiveProjectId();
     const [projects, setProjects] = useState<API.Project[]>([]);
     const [taskPagination, setTaskPagination] = useState({ current: 1, pageSize: 20, total: 0 });
     const taskPaginationRef = useRef({ current: 1, pageSize: 20, total: 0 });
@@ -746,7 +734,7 @@ const TaskManagement: React.FC = () => {
                 const pct = Math.round((completed / total) * 100);
                 const normalized = normalizeTaskStatus(record.Status);
                 // 运行中且有活动计数时，展示「扫描未卡死」的实时脉冲；完成度仍以目标/批次维度为准。
-                const liveActivity = normalized === 'Running' && (record.ProgressDone ?? 0) > 0;
+                const liveActivity = normalized === 'RUNNING' && (record.ProgressDone ?? 0) > 0;
                 const progressStatus = isTaskFinished(normalized)
                     ? 'success'
                     : isTaskFailedLike(normalized)

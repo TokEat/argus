@@ -16,19 +16,12 @@ import {
     Tooltip,
     Typography,
 } from 'antd';
-import {
-    CopyOutlined,
-    DownloadOutlined,
-    EyeOutlined,
-    GlobalOutlined,
-    LinkOutlined,
-    ReloadOutlined,
-    SearchOutlined,
-} from '@ant-design/icons';
+import { CopyOutlined, DownloadOutlined, EyeOutlined, GlobalOutlined, LinkOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { listProjects } from '../services/api';
 import { canAccessRole } from '../utils/auth';
+import { getActiveProjectId, setActiveProjectId } from '../utils/session';
 import {
     exportProjectAssetDiscoveryQuery,
     getProjectAssetDiscoveryQuery,
@@ -178,10 +171,10 @@ const AssetDiscovery: React.FC = () => {
             const result = await listProjects();
             const available = result || [];
             setProjects(available);
-            const remembered = localStorage.getItem('active_project_id') || '';
+            const remembered = getActiveProjectId();
             const nextProject = available.some((project) => project.ID === remembered) ? remembered : available[0]?.ID || '';
             setProjectId(nextProject);
-            if (nextProject) localStorage.setItem('active_project_id', nextProject);
+            if (nextProject) setActiveProjectId(nextProject);
         } catch (error) {
             message.error(typeof error === 'string' ? error : '加载项目失败');
         } finally {
@@ -238,7 +231,7 @@ const AssetDiscovery: React.FC = () => {
         setArchiving(false);
         setSelectedAssetIds([]);
         setProjectId(nextProjectId);
-        localStorage.setItem('active_project_id', nextProjectId);
+        setActiveProjectId(nextProjectId);
         setHistoryPage(1);
         setDetailOpen(false);
     };

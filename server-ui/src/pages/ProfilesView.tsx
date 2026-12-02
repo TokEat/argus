@@ -17,6 +17,7 @@ import {
     DownOutlined,
 } from '@ant-design/icons';
 import { getProfiles } from '../services/api';
+import { getOptionalActiveProjectId } from '../utils/session';
 import dayjs from 'dayjs';
 import NetworkCanvas from '../components/NetworkCanvas';
 
@@ -484,7 +485,7 @@ const ProfilesView: React.FC = () => {
     const fetchData = useCallback(async () => {
         setLoading(true);
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const result = await getProfiles(page, pageSize, searchKeyword, projectId);
             setProfiles(result.data || []);
             setTotal(result.total || 0);

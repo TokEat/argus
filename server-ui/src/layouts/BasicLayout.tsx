@@ -16,6 +16,14 @@ import { menuRoutes } from '../routes';
 import { listProjects } from '../services/api';
 import { canAccessRole, getCurrentUserRole, roleLabel } from '../utils/auth';
 import type { UserRole } from '../utils/auth';
+import {
+    clearAuthSession,
+    getActiveProjectId,
+    getAuthToken,
+    getSessionUserIdentity,
+    getTenantId,
+    setActiveProjectId,
+} from '../utils/session';
 import argusLogoIcon from '../assets/brand/argus-logo-icon.svg';
 import { PROJECTS_CHANGED_EVENT, projectChangePreference } from '../utils/projectSelection';
 
@@ -57,19 +65,19 @@ const BasicLayout: React.FC = () => {
             const activeProjects = (list || []).filter(p => p.Status !== 'archived');
             setProjects(activeProjects);
             setSelectedProject((currentProject) => {
-                const savedProject = localStorage.getItem('active_project_id');
+                const savedProject = getActiveProjectId();
                 const preferredProject = preferredProjectId || savedProject || currentProject;
                 if (preferredProject && activeProjects.some(p => p.ID === preferredProject)) {
                     if (savedProject !== preferredProject) {
-                        localStorage.setItem('active_project_id', preferredProject);
+                        setActiveProjectId(preferredProject);
                     }
                     return preferredProject;
                 }
                 if (activeProjects.length > 0) {
-                    localStorage.setItem('active_project_id', activeProjects[0].ID);
+                    setActiveProjectId(activeProjects[0].ID);
                     return activeProjects[0].ID;
                 }
-                localStorage.removeItem('active_project_id');
+                setActiveProjectId('');
                 return '';
             });
         } catch (error) {
@@ -106,16 +114,16 @@ const BasicLayout: React.FC = () => {
             module: module,
         }));
         // We do NOT want to clear selected_data here, because useAutoContext will handle local component unmounts.
-    }, [location.pathname]);
+    }, [location.pathname, setPageContext]);
 
     useEffect(() => {
-        const token = localStorage.getItem('token');
+        const token = getAuthToken();
         if (!token) {
             navigate('/login');
             return;
         }
         setRole(getCurrentUserRole());
-        const tid = localStorage.getItem('tenant_id') || 'default';
+        const tid = getTenantId('default');
         setTenantId(tid);
 
         void refreshProjects();
@@ -131,8 +139,7 @@ const BasicLayout: React.FC = () => {
 
     // Inject identity context for Copilot
     useEffect(() => {
-        const userId = localStorage.getItem('user_id') || '';
-        const username = localStorage.getItem('username') || '';
+        const { userId, username } = getSessionUserIdentity();
         const projectName = projects.find(p => p.ID === selectedProject)?.Name || '';
         setIdentity({
             tenant_id: tenantId,
@@ -146,14 +153,12 @@ const BasicLayout: React.FC = () => {
 
     const handleProjectChange = (value: string) => {
         setSelectedProject(value);
-        localStorage.setItem('active_project_id', value);
+        setActiveProjectId(value);
         navigate('/dashboard');
     };
 
     const handleLogout = () => {
-        localStorage.removeItem('token');
-        localStorage.removeItem('tenant_id');
-        localStorage.removeItem('active_project_id');
+        clearAuthSession();
         message.success('已退出登录');
         navigate('/login');
     };

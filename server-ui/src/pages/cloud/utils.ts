@@ -1,15 +1,6 @@
-export const extractErrorMsg = (err: unknown): string | null => {
-    if (!err) return null;
-    if (typeof err === 'string') return err;
-    if (err instanceof Error) return err.message;
-    if (typeof err === 'object') {
-        const obj = err as Record<string, unknown>;
-        if (obj.errorFields) return null;
-        if (obj.error) return String(obj.error);
-        if (obj.message) return String(obj.message);
-    }
-    return String(err);
-};
+import { extractErrorMsg } from '../../services/request';
+
+export { extractErrorMsg };
 
 export interface CloudPolicyFormValues {
     name: string;

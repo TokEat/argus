@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Row, Col, Typography, List, Tag, Space, Spin, Badge, Tooltip, Table, Empty } from 'antd';
 import { ProCard } from '@ant-design/pro-components';
 import {
@@ -31,6 +31,7 @@ import {
     getRecentHighVulns,
 } from '../services/api';
 import { getTaskStatusMeta, normalizeTaskStatus } from '../utils/taskStatus';
+import { ACTIVE_PROJECT_CHANGED_EVENT, getOptionalActiveProjectId } from '../utils/session';
 import { useAutoContext } from '../contexts/GlobalAIContext';
 
 const { Text, Title } = Typography;
@@ -75,10 +76,11 @@ const Dashboard: React.FC = () => {
     const [recentHighVulns, setRecentHighVulns] = useState<API.Vulnerability[]>([]);
     const [wsConnected, setWsConnected] = useState(false);
     const [wsMessages, setWsMessages] = useState<{ time: string; type: string; data: string }[]>([]);
+    const wsRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const fetchData = useCallback(async () => {
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const [statsRes, tasksRes, nodesRes, queueRes, trendRes, severityRes, taskResultRes, highVulnRes] = await Promise.all([
                 getDashboardStats(projectId),
                 listTasks(projectId),
@@ -105,9 +107,16 @@ const Dashboard: React.FC = () => {
     }, []);
 
     useEffect(() => {
-        fetchData();
+        void fetchData();
         const timer = setInterval(fetchData, 15000);
-        return () => clearInterval(timer);
+        const handleProjectChanged = () => {
+            void fetchData();
+        };
+        window.addEventListener(ACTIVE_PROJECT_CHANGED_EVENT, handleProjectChanged);
+        return () => {
+            clearInterval(timer);
+            window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, handleProjectChanged);
+        };
     }, [fetchData]);
 
     useAutoContext({
@@ -122,8 +131,16 @@ const Dashboard: React.FC = () => {
         high_vulnerabilities: recentHighVulns.length,
     });
 
-    // WebSocket
+    // WebSocket (debounced refresh to prevent HTTP storms during scan bursts)
     useEffect(() => {
+        const scheduleRefresh = () => {
+            if (wsRefreshTimerRef.current !== null) return;
+            wsRefreshTimerRef.current = setTimeout(() => {
+                wsRefreshTimerRef.current = null;
+                void fetchData();
+            }, 500);
+        };
+
         const ws = connectWebSocket(
             (data: unknown) => {
                 const msg = data as Record<string, unknown>;
@@ -138,18 +155,21 @@ const Dashboard: React.FC = () => {
                     },
                     ...prev.slice(0, 49),
                 ]);
-                // Auto-refresh stats when we receive a WS message
-                fetchData();
+                scheduleRefresh();
             },
             (connected) => {
                 setWsConnected(connected);
                 if (connected) {
-                    fetchData();
+                    scheduleRefresh();
                 }
             },
             {},
         );
         return () => {
+            if (wsRefreshTimerRef.current !== null) {
+                clearTimeout(wsRefreshTimerRef.current);
+                wsRefreshTimerRef.current = null;
+            }
             ws.close();
         };
     }, [fetchData]);

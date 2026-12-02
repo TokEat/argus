@@ -17,7 +17,7 @@ export type TaskState =
     | 'FAILED'
     | 'TIMEOUT';
 
-export function normalizeTaskStatus(status?: string): string {
+export function normalizeTaskStatus(status?: string): TaskState {
     switch ((status || '').trim().toUpperCase()) {
         case 'CREATED': return 'CREATED';
         case 'QUEUED':
@@ -48,7 +48,6 @@ export function getTaskStatusMeta(status?: string): TaskStatusMeta {
         case 'CREATED':
             return { color: 'blue', text: '已创建' };
         case 'QUEUED':
-        case 'PENDING':
             return { color: 'orange', text: '等待中' };
         case 'RUNNING':
             return { color: 'processing', text: '运行中' };
@@ -76,7 +75,6 @@ export function getTaskStatusMeta(status?: string): TaskStatusMeta {
 export function isTaskCancellable(status?: string): boolean {
     switch (normalizeTaskStatus(status)) {
         case 'QUEUED':
-        case 'PENDING':
         case 'RUNNING':
         case 'PARTIAL':
         case 'PAUSED':
@@ -124,10 +122,5 @@ export function isTaskRetryable(status?: string): boolean {
 }
 
 export function isTaskFinished(status?: string): boolean {
-    switch (normalizeTaskStatus(status)) {
-        case 'COMPLETED':
-            return true;
-        default:
-            return false;
-    }
+    return normalizeTaskStatus(status) === 'COMPLETED';
 }
