@@ -16,9 +16,9 @@
 | **Batch 5** | ✅ 已完成 | Scanner / 共享契约 / 工具链深模块拆解：`scanplan/contract.go` (+ `targetutil` IPv6 修复)、`arsenal-sync` `active_fingerprint` 支持与 `materialize` 防软链覆盖、`report/session.go`、`ddout.go` (`useColor` 原子化)、`web/probe.go`、`engine/pipeline.go`、`agent/worker.go` | Scanner、Shared、Tools 全部 9 个超大文件降至 800 行内并移出 `.source-size-baseline` | `64d2b4d` |
 | **Batch 6** | ✅ 已完成 | Server 权限、租户隔离与审计加固：Copilot 工具项目级授权隔离 + `AIToolInvocation` 审计落库、`TenantMiddleware` 拦截封禁 MCP Token、`dispatch`/`sentinel` 租户隔离、缺省角色 fail-closed、RBAC 确定性匹配与路由完整性契约测试 | `cd server && go test -race ./internal/api/... ./internal/dispatch/... ./internal/sentinel/...` | `2b8903e` |
 | **Batch 7** | ✅ 已完成 | Server 数据与运行时健壮性：闭合 `deploy/db` 迁移版本链与 `VerifyDatabaseReady` 漏检、修复 `task_backoff` 随机数竞态、修复 `BatchWriter` Upsert 与孤儿租户回退、修正 `lockRetryableSubTask` 锁序、补齐 `scheduler` 内存队列 `deliveryID`/NACK 与 RabbitMQ 安全探测、统一节点租约回收重签 `CredentialBundle` | `cd server && go test -race` + 临时 PostgreSQL 容器 `db-verify` 通过 | `b01e8aa` |
-| **Batch 8** | ✅ 已完成 | Server 重复实现归一：合并 6 套 API/DB 幂等账本内核、收敛 4 套规则草稿/审批写路径与 `ArsenalEvent` 审计、建立单一 `YakshaURL` 注入修复内嵌 `/mcp`、统一在线调试会话服务、解耦 `api` 对 `cloud/aliyun` 具体类型的直接依赖 | 净减数百行重复样板，修复 `task_append` 并发重放 500 → 409 与 `retryTask` 错误码 | 已提交 |
-| **Batch 9** | 🔄 进行中 | Server 超大文件深模块拆解：`db/db.go`、`db/rule_catalog.go`、`grpc/server.go`、`cloud/aliyun/ecs.go` 及 `api/` 下剩余超标业务与测试文件 | Server 全部 Go 文件降至 800 行阈值内并移出 `.source-size-baseline` | - |
-| **Batch 10** | ⏳ 待执行 | Frontend 核心通信与状态归一：修复 `connectWebSocket` 重连泄漏、修复 `normalizeTaskStatus` 脉冲失效、类型化 `request.ts` + 统一错误提取/上传/下载/SSE/路径编码、建立 `Session` 与项目同步模块、停止未授权 `GlobalAIProvider` 轮询、按领域拆分 `api.ts` 与 `typings.d.ts` | `npm --prefix server-ui run test -- --run` + `tsc -b` 零错误 | - |
+| **Batch 8** | ✅ 已完成 | Server 重复实现归一：合并 6 套 API/DB 幂等账本内核、收敛 4 套规则草稿/审批写路径与 `ArsenalEvent` 审计、建立单一 `YakshaURL` 注入修复内嵌 `/mcp`、统一在线调试会话服务、解耦 `api` 对 `cloud/aliyun` 具体类型的直接依赖 | 净减数百行重复样板，修复 `task_append` 并发重放 500 → 409 与 `retryTask` 错误码 | `6720565` |
+| **Batch 9** | ✅ 已完成 | Server 超大文件深模块拆解：`db/db.go`、`db/rule_catalog.go`、`grpc/server.go`、`cloud/aliyun/ecs.go` 及 `api/` 下剩余超标业务与测试文件 | Server 全部 Go 文件降至 800 行阈值内并移出 `.source-size-baseline`（Go 债务清零） | 已提交 |
+| **Batch 10** | 🔄 进行中 | Frontend 核心通信与状态归一：修复 `connectWebSocket` 重连泄漏、修复 `normalizeTaskStatus` 脉冲失效、类型化 `request.ts` + 统一错误提取/上传/下载/SSE/路径编码、建立 `Session` 与项目同步模块、停止未授权 `GlobalAIProvider` 轮询、按领域拆分 `api.ts` 与 `typings.d.ts` | `npm --prefix server-ui run test -- --run` + `tsc -b` 零错误 | - |
 | **Batch 11** | ⏳ 待执行 | Frontend 设计系统收敛与超大页面拆解：移除外网字体阻塞、统一 `constants/severity.ts`、休眠感知 `NetworkCanvas`、修复全部 16 处 Hook 告警并开启生产 `no-explicit-any`、启用路由 `React.lazy`、拆解全部超 700 行前端页面/组件并扩展 `AppSmoke` | 前端全部 `.ts/.tsx` 文件降至 700 行内，`npm run lint` 0 error / 0 warning | - |
 | **Batch 12** | ⏳ 待执行 | 架构防回归固化与全链路收官验证：`.source-size-baseline` 清零验证、跨模块架构依赖边界自动测试、独立子智能体全量只读复审、全套 CI 门禁与数据库验证闭环 | `.source-size-baseline` 0 例外，`make ci` + `db-verify` 全绿 | - |
 
@@ -74,3 +74,12 @@
   3. **在线调试会话与配置归一**：在 `debug.go` 提取 `validateOnlineDebugNode`、`startTrackedDebugSession` 与 `abortDebugSession`，收敛 REST/MCP/Copilot 5 处调试入口，修复 `RunSandboxDebugTool` 超时或取消时未向 Agent 发送 `cancel_debug` 及未挂载过期守护的缺陷；在 `mcp/server.go` 与 `RouterDependencies` 打通 `YakshaURL` 注入，消除内嵌 `/mcp` 硬编码 `127.0.0.1:8790` 的问题。
   4. **云资源目录与权限抽象解耦**：新建 `server/internal/cloud/catalog.go` 将规格目录、价格、地域发现与权限自检抽象至 `internal/cloud` 注册表，解除 `internal/api` 业务代码对 `internal/cloud/aliyun` 具体类型的直接耦合；同时将 `handler_mcp.go` 与 `task_lifecycle.go` 移出 `.source-size-baseline`（剩余 28 项）。
 - **验证**：`cd mcp && go test ./...`、`cd server && go test ./internal/db/... ./internal/cloud/... ./internal/api/... ./cmd/...`、`make source-size-check`、`make brand-check` 全部通过。
+
+### Batch 9 — Server 超大模块内聚拆解（Go 源码体积债务清零）
+- **措施**：
+  1. **云驱动层拆解**：将 `server/internal/cloud/aliyun/ecs.go` 按客户端初始化/实例创建与实例生命周期查询回收拆分为 `ecs.go` + `ecs_lifecycle.go`。
+  2. **数据访问层拆解**：将 `server/internal/db/db.go` 按核心数据库句柄/节点操作、异步批量写盘（`batch_writer.go`）、扫描结果解析入库（`result_ingest.go`）拆解；将 `rule_catalog.go` 拆分为版本核心、编译物化（`rule_catalog_materialize.go`）与摘要指纹（`rule_catalog_summary.go`）；将 `task_lifecycle_test.go` 拆出重试与租约测试（`task_lifecycle_retry_test.go`）。
+  3. **gRPC 调度网关拆解**：将 `server/internal/grpc/server.go` 按双向流会话核心、任务认领派发（`claim_dispatch.go`）、结果落盘结单（`task_complete.go`）拆解，同步将 `server_test.go` 拆出 `server_claim_complete_test.go` 与 `server_emergency_spot_test.go`。
+  4. **API 控制器与测试拆解**：按业务子域将 `ai_tools.go`（+ `ai_tools_strategy.go`）、`handler_mcp_rule.go`（+ `handler_mcp_rule_context.go`）、`handler_results.go`（+ `handler_results_profiles.go`）、`handler_tasks.go`（+ `handler_tasks_query.go`）、`risk_validation_preview.go`（+ `risk_validation_estimate.go`）、`task_input.go`（+ `task_target_classify.go`）及对应测试集（`handler_mcp_debug_test.go`、`router_lifecycle_rbac_test.go`、`router_revisions_build_test.go`、`router_logs_copilot_test.go`、`scan_stage_pipeline_test.go`）全部拆解至 800 行阈值以内。
+  5. **基线清零**：从 `.source-size-baseline` 移除全部剩余 15 个 Server 条目（28 → 13），实现全仓库 **Go 源码文件零体积豁免**。
+- **验证**：`cd server && go test ./...`（全部 18 个包通过）、`make source-size-check`、`make brand-check` 全部通过。
