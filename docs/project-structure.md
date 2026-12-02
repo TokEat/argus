@@ -63,6 +63,9 @@
 
 ## 相关文档
 
+- [系统架构地图、依赖拓扑与状态所有权](architecture/architecture-map.md)
+- [架构决策记录（ADR）与待确认事项](architecture/adr.md)
+- [架构降熵与复杂度治理台账](architecture/governance-backlog.md)
 - [实现状态与接口清单](implementation-status.md)
 - [数据库设计总览](db_schema.md)
 - [分布式扫描架构](distributed-scan-architecture.md)
