@@ -36,6 +36,40 @@ func TestScanAllowsFileWithinRecordedBaseline(t *testing.T) {
 	}
 }
 
+func TestScanRejectsBaselineWhenZeroDebtEnforced(t *testing.T) {
+	root := t.TempDir()
+	writeLines(t, filepath.Join(root, "server", "legacy.go"), 900)
+
+	result, err := scanWithOptions(root, map[string]int{"server/legacy.go": 900}, scanOptions{
+		MaxBaselineEntries: 0,
+	})
+	if err != nil {
+		t.Fatalf("scanWithOptions: %v", err)
+	}
+	if len(result.Violations) != 1 || result.Violations[0].Path != ".source-size-baseline" {
+		t.Fatalf("violations = %+v, want .source-size-baseline max-entries violation", result.Violations)
+	}
+}
+
+func TestScanRejectsMinifiedSingleLineTSX(t *testing.T) {
+	root := t.TempDir()
+	minifiedPath := filepath.Join(root, "server-ui", "src", "Minified.tsx")
+	if err := os.MkdirAll(filepath.Dir(minifiedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(minifiedPath, []byte(strings.Repeat("a", 601)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := scan(root, nil)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if len(result.Violations) != 1 || !strings.Contains(result.Violations[0].Reason, "max single-line length") {
+		t.Fatalf("violations = %+v, want max single-line length violation", result.Violations)
+	}
+}
+
 func TestScanRejectsBaselineGrowth(t *testing.T) {
 	root := t.TempDir()
 	writeLines(t, filepath.Join(root, "server-ui", "src", "Legacy.tsx"), 711)

@@ -27,7 +27,8 @@ func setupSecurityGovernanceTestDB(t *testing.T) *gorm.DB {
 	}
 	if err := store.AutoMigrate(
 		&db.Project{}, &db.ProjectMember{}, &db.Asset{}, &db.RootTask{}, &db.SubTask{},
-		&db.Vulnerability{}, &db.FingerprintHit{}, &db.DirRule{}, &db.PocRule{}, &db.WorkflowRule{},
+		&db.Vulnerability{}, &db.FingerprintHit{}, &db.FingerprintRule{}, &db.ActiveFingerprintRule{}, &db.DirRule{}, &db.PocRule{}, &db.WorkflowRule{},
+		&db.Arsenal{}, &db.ArsenalEvent{}, &db.RuleCatalogBootstrap{},
 		&db.AIToolInvocation{}, &db.CustomRole{}, &db.TenantMCPSettings{}, &db.OAuthTenantClientBlock{},
 	); err != nil {
 		t.Fatalf("automigrate: %v", err)
@@ -104,12 +105,33 @@ func TestCopilotToolsEnforceProjectScopeAndPersistRedactedInvocations(t *testing
 		t.Fatalf("expected only AllowedCMS fingerprint product, got %v", products)
 	}
 
+	wfRecTool := wrapAuditedCopilotTool(scope, &RecommendWorkflowRulesTool{TenantID: "t1", Scope: scope})
+	wfRecRes, err := wfRecTool.Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("workflow recommend execute: %v", err)
+	}
+	wfProducts := wfRecRes.(map[string]interface{})["products"].([]string)
+	if len(wfProducts) != 1 || wfProducts[0] != "AllowedCMS" {
+		t.Fatalf("RecommendWorkflowRulesTool leaked unauthorized fingerprint products: %v", wfProducts)
+	}
+
+	linksRec := httptest.NewRecorder()
+	linksCtx, _ := gin.CreateTestContext(linksRec)
+	linksCtx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/mcp/tools/rule/context", nil)
+	linksCtx.Set("tenant", "t1")
+	linksCtx.Set("role", "operator")
+	linksCtx.Set("user_id", "u-op")
+	mcpContextWorkflowLinks(linksCtx, "t1", "", "", 10)
+	if linksRec.Code != http.StatusOK || strings.Contains(linksRec.Body.String(), "SecretERP") || strings.Contains(linksRec.Body.String(), "secret.example.test") {
+		t.Fatalf("mcpContextWorkflowLinks leaked unauthorized project hits: code=%d body=%s", linksRec.Code, linksRec.Body.String())
+	}
+
 	var invocations []db.AIToolInvocation
 	if err := store.Order("id asc").Find(&invocations).Error; err != nil {
 		t.Fatalf("query tool invocations: %v", err)
 	}
-	if len(invocations) != 4 {
-		t.Fatalf("expected 4 persisted AIToolInvocation audit rows, got %d", len(invocations))
+	if len(invocations) != 5 {
+		t.Fatalf("expected 5 persisted AIToolInvocation audit rows, got %d", len(invocations))
 	}
 	if strings.Contains(invocations[0].ArgsSummary, "top-secret-token") {
 		t.Fatalf("expected sensitive argument to be redacted in ArgsSummary: %s", invocations[0].ArgsSummary)
@@ -212,8 +234,10 @@ func TestCustomAdminBaseRoleAndRBACRouteMatrixDeterminism(t *testing.T) {
 		"POST:/api/v1/projects/p1/subdomain-dictionaries":           "operator",
 		"DELETE:/api/v1/projects/p1/subdomain-dictionaries/d1":      "operator",
 		"GET:/api/v1/ai/tool-invocations":                           "operator",
-		"GET:/api/v1/sentinel/events":                               "operator",
-		"POST:/api/v1/sentinel/events/1/execute":                    "operator",
+		"GET:/api/v1/sentinel/events":                               "admin",
+		"POST:/api/v1/sentinel/events/1/execute":                    "admin",
+		"POST:/api/v1/sentinel/events/1/dismiss":                    "admin",
+		"GET:/api/v1/sentinel/config":                               "admin",
 		"PUT:/api/v1/sentinel/config":                               "admin",
 	}
 	for i := 0; i < 50; i++ {
@@ -222,6 +246,45 @@ func TestCustomAdminBaseRoleAndRBACRouteMatrixDeterminism(t *testing.T) {
 			if got := matchPermission(parts[0], parts[1]); got != want {
 				t.Fatalf("iteration %d matchPermission(%s, %s) = %q, want %q", i, parts[0], parts[1], got, want)
 			}
+		}
+	}
+}
+
+func TestMCPRuleSavePersistsActorIDInArsenalEvents(t *testing.T) {
+	store := setupSecurityGovernanceTestDB(t)
+	gin.SetMode(gin.TestMode)
+
+	bodies := []string{
+		`{"rule_type":"finger","product_name":"DemoCMS","rules":["title=\"DemoCMS\""]}`,
+		`{"rule_type":"dir","product_name":"DemoCMS","paths":["/admin/login"]}`,
+		`{"rule_type":"workflow","product_name":"DemoCMS","workflow_types":["root"],"workflow_pocs":["demo-detect.yaml"]}`,
+		"{\"rule_type\":\"poc\",\"file_name\":\"demo-detect.yaml\",\"content\":\"id: demo-detect\\ninfo:\\n  name: Demo Detect\\n  author: argus\\n  severity: info\\nhttp:\\n  - method: GET\\n    path:\\n      - '{{BaseURL}}/'\\n    matchers:\\n      - type: status\\n        status:\\n          - 200\\n\"}",
+	}
+
+	for _, body := range bodies {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/mcp/tools/rule/save", strings.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Set("tenant", "t1")
+		ctx.Set("role", "operator")
+		ctx.Set("user_id", "op-42")
+		mcpRuleSave(ctx)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("mcpRuleSave(%s) status=%d body=%s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	var events []db.ArsenalEvent
+	if err := store.Order("id asc").Find(&events).Error; err != nil {
+		t.Fatalf("query arsenal events: %v", err)
+	}
+	if len(events) != 4 {
+		t.Fatalf("expected 4 ArsenalEvent rows, got %d", len(events))
+	}
+	for _, ev := range events {
+		if ev.ActorID != "op-42" {
+			t.Fatalf("expected ArsenalEvent.ActorID = op-42, got %+v", ev)
 		}
 	}
 }

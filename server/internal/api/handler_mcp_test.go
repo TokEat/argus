@@ -378,8 +378,14 @@ func TestMCPRuleContextWorkflowLinks(t *testing.T) {
 	if err := store.Create(&db.WorkflowRule{TenantID: "default", ProductName: "ArgusMCP", PocName: "argus-mcp-poc", MatchType: "root", SourceFile: "workflow.yaml", State: "Approved", Enabled: true}).Error; err != nil {
 		t.Fatalf("seed workflow rule: %v", err)
 	}
-	if err := store.Create(&db.FingerprintHit{TenantID: "default", Target: "http://target.local", ProductName: "ArgusMCP"}).Error; err != nil {
+	if err := store.Create(&db.Project{ID: "p-mcp", TenantID: "default", Name: "MCP", OwnerUserID: "9"}).Error; err != nil {
+		t.Fatalf("seed project: %v", err)
+	}
+	if err := store.Create(&db.FingerprintHit{TenantID: "default", ProjectID: "p-mcp", Target: "http://target.local", ProductName: "ArgusMCP"}).Error; err != nil {
 		t.Fatalf("seed fingerprint hit: %v", err)
+	}
+	if err := store.Create(&db.FingerprintHit{TenantID: "default", ProjectID: "p-other", Target: "http://secret.local", ProductName: "ArgusMCP"}).Error; err != nil {
+		t.Fatalf("seed secret fingerprint hit: %v", err)
 	}
 
 	body := `{"action":"workflow_links","product_name":"ArgusMCP","poc_name":"argus-mcp-poc","limit":5}`
@@ -396,6 +402,9 @@ func TestMCPRuleContextWorkflowLinks(t *testing.T) {
 		if !strings.Contains(recorder.Body.String(), want) {
 			t.Fatalf("context response missing %q: %s", want, recorder.Body.String())
 		}
+	}
+	if strings.Contains(recorder.Body.String(), "http://secret.local") {
+		t.Fatalf("context response leaked unauthorized project hit: %s", recorder.Body.String())
 	}
 }
 

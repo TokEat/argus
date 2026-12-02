@@ -77,8 +77,18 @@ func RunExecuteTick(ctx context.Context, store *gorm.DB, pusher TaskPusher, auto
 // operator identifies who confirmed; forceAction overrides the AI suggestion
 // when non-empty. Events already executed are rejected.
 func (e *Executor) ExecuteByID(ctx context.Context, eventID uint, operator, forceAction string) (*db.EgressBanEvent, error) {
+	return e.ExecuteByIDForTenant(ctx, "", eventID, operator, forceAction)
+}
+
+// ExecuteByIDForTenant executes an open Sentinel event while enforcing tenant isolation
+// whenever tenantID is non-empty.
+func (e *Executor) ExecuteByIDForTenant(ctx context.Context, tenantID string, eventID uint, operator, forceAction string) (*db.EgressBanEvent, error) {
 	var ev db.EgressBanEvent
-	if err := e.DB.First(&ev, eventID).Error; err != nil {
+	q := e.DB.Where("id = ?", eventID)
+	if tenantID != "" {
+		q = q.Where("tenant_id = ?", tenantID)
+	}
+	if err := q.First(&ev).Error; err != nil {
 		return nil, err
 	}
 	if ev.Status != EventOpen {
@@ -92,7 +102,11 @@ func (e *Executor) ExecuteByID(ctx context.Context, eventID uint, operator, forc
 		return nil, err
 	}
 	var fresh db.EgressBanEvent
-	if err := e.DB.First(&fresh, eventID).Error; err != nil {
+	reload := e.DB.Where("id = ?", eventID)
+	if tenantID != "" {
+		reload = reload.Where("tenant_id = ?", tenantID)
+	}
+	if err := reload.First(&fresh).Error; err != nil {
 		return nil, err
 	}
 	return &fresh, nil

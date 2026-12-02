@@ -9,11 +9,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
-	goLineLimit = 800
-	tsLineLimit = 700
+	goLineLimit    = 800
+	tsLineLimit    = 700
+	tsMaxLineRunes = 600
 )
 
 type finding struct {
@@ -27,9 +29,14 @@ type scanResult struct {
 	BaselineWarnings []finding
 }
 
+type scanOptions struct {
+	MaxBaselineEntries int
+}
+
 func main() {
 	root := flag.String("root", ".", "repository root")
 	baselinePath := flag.String("baseline", ".source-size-baseline", "baseline file")
+	maxBaselineEntries := flag.Int("max-baseline-entries", -1, "maximum allowed baseline exception entries (-1 disables cap)")
 	flag.Parse()
 
 	baseline, err := loadBaseline(*baselinePath)
@@ -37,7 +44,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "source-size-check: %v\n", err)
 		os.Exit(2)
 	}
-	result, err := scan(*root, baseline)
+	result, err := scanWithOptions(*root, baseline, scanOptions{
+		MaxBaselineEntries: *maxBaselineEntries,
+	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "source-size-check: %v\n", err)
 		os.Exit(2)
@@ -55,7 +64,18 @@ func main() {
 }
 
 func scan(root string, baseline map[string]int) (scanResult, error) {
+	return scanWithOptions(root, baseline, scanOptions{MaxBaselineEntries: -1})
+}
+
+func scanWithOptions(root string, baseline map[string]int, opts scanOptions) (scanResult, error) {
 	result := scanResult{}
+	if opts.MaxBaselineEntries >= 0 && len(baseline) > opts.MaxBaselineEntries {
+		result.Violations = append(result.Violations, finding{
+			Path:   ".source-size-baseline",
+			Lines:  len(baseline),
+			Reason: fmt.Sprintf("baseline contains %d entries (max allowed %d)", len(baseline), opts.MaxBaselineEntries),
+		})
+	}
 	seenBaseline := make(map[string]bool, len(baseline))
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -72,13 +92,20 @@ func scan(root string, baseline map[string]int) (scanResult, error) {
 			}
 			return nil
 		}
-		limit, tracked := sourceLimit(rel)
+		limit, maxLineRunes, tracked := sourceLimit(rel)
 		if !tracked {
 			return nil
 		}
-		lines, err := countLines(path)
+		lines, longestLineNo, longestLineRunes, err := inspectFile(path)
 		if err != nil {
 			return err
+		}
+		if maxLineRunes > 0 && longestLineRunes > maxLineRunes {
+			result.Violations = append(result.Violations, finding{
+				Path:   rel,
+				Lines:  lines,
+				Reason: fmt.Sprintf("line %d has %d chars (exceeds max single-line length %d)", longestLineNo, longestLineRunes, maxLineRunes),
+			})
 		}
 		cap, hasBaseline := baseline[rel]
 		if hasBaseline {
@@ -118,32 +145,37 @@ func excludedDir(rel, name string) bool {
 	return rel == "scanner/lib" || strings.HasPrefix(rel, "scanner/lib/")
 }
 
-func sourceLimit(rel string) (int, bool) {
+func sourceLimit(rel string) (lineLimit int, maxLineRunes int, tracked bool) {
 	if strings.HasSuffix(rel, ".pb.go") {
-		return 0, false
+		return 0, 0, false
 	}
 	switch strings.ToLower(filepath.Ext(rel)) {
 	case ".go":
-		return goLineLimit, true
+		return goLineLimit, 0, true
 	case ".ts", ".tsx":
-		return tsLineLimit, true
+		return tsLineLimit, tsMaxLineRunes, true
 	default:
-		return 0, false
+		return 0, 0, false
 	}
 }
 
-func countLines(path string) (int, error) {
+func inspectFile(path string) (lines int, longestLineNo int, longestLineRunes int, err error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return 0, err
+		return 0, 0, 0, err
 	}
 	defer file.Close()
 	scanner := bufio.NewScanner(file)
-	lines := 0
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		lines++
+		n := utf8.RuneCountInString(scanner.Text())
+		if n > longestLineRunes {
+			longestLineRunes = n
+			longestLineNo = lines
+		}
 	}
-	return lines, scanner.Err()
+	return lines, longestLineNo, longestLineRunes, scanner.Err()
 }
 
 func loadBaseline(path string) (map[string]int, error) {

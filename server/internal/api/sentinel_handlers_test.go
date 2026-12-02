@@ -19,6 +19,12 @@ func setupSentinelAPIDB(t *testing.T) *gorm.DB {
 	if err := store.AutoMigrate(&db.EgressBanEvent{}, &db.NodeBan{}); err != nil {
 		t.Fatalf("migrate sentinel models: %v", err)
 	}
+	if err := store.Create(&db.Project{ID: "p1", TenantID: "default", Name: "P1", OwnerUserID: "1"}).Error; err != nil {
+		t.Fatalf("seed project p1: %v", err)
+	}
+	if err := store.Create(&db.ProjectMember{TenantID: "default", ProjectID: "p1", UserID: "admin-1", Role: "owner"}).Error; err != nil {
+		t.Fatalf("seed project member: %v", err)
+	}
 	return store
 }
 
@@ -176,6 +182,42 @@ func TestDismissSentinelEventTenantIsolated(t *testing.T) {
 	}
 	if reloaded.Status != sentinel.EventOpen {
 		t.Fatalf("event must stay open after cross-tenant dismiss: %+v", reloaded)
+	}
+}
+
+func TestExecuteSentinelEventTenantAndProjectIsolated(t *testing.T) {
+	store := setupSentinelAPIDB(t)
+	ev := seedSentinelEvent(t, store, nil)
+
+	crossTenantCtx, crossTenantRec := newTenantContextWithRole(http.MethodPost, "/sentinel/events/1/execute", "admin", "other-admin")
+	crossTenantCtx.Set("tenant", "other-tenant")
+	crossTenantCtx.Params = gin.Params{{Key: "id", Value: "1"}}
+	executeSentinelEvent(crossTenantCtx)
+	if crossTenantRec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant execute expected 404, got %d body=%s", crossTenantRec.Code, crossTenantRec.Body.String())
+	}
+
+	if err := store.Create(&db.Project{ID: "p-secret", TenantID: "default", Name: "Secret", OwnerUserID: "other-owner"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	secretEv := seedSentinelEvent(t, store, func(e *db.EgressBanEvent) {
+		e.ProjectID = "p-secret"
+		e.Target = "10.0.0.99"
+	})
+
+	unauthOpCtx, unauthOpRec := newTenantContextWithRole(http.MethodPost, "/sentinel/events/2/execute", "operator", "1")
+	unauthOpCtx.Params = gin.Params{{Key: "id", Value: uintToStr(secretEv.ID)}}
+	executeSentinelEvent(unauthOpCtx)
+	if unauthOpRec.Code != http.StatusForbidden {
+		t.Fatalf("non-member operator execute expected 403, got %d body=%s", unauthOpRec.Code, unauthOpRec.Body.String())
+	}
+
+	var reloaded db.EgressBanEvent
+	if err := store.First(&reloaded, ev.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Status != sentinel.EventOpen {
+		t.Fatalf("event must stay open after cross-tenant execute attempt: %+v", reloaded)
 	}
 }
 

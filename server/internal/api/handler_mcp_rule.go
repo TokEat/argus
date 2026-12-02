@@ -108,7 +108,8 @@ func mcpRuleContext(c *gin.Context) {
 	case "workflow_links":
 		mcpContextWorkflowLinks(c, tenantID, req.ProductName, req.PocName, req.Limit)
 	case "workflow_recommend":
-		mcpContextWorkflowTool(c, (&RecommendWorkflowRulesTool{TenantID: tenantID}).Execute, req)
+		scope := newCopilotToolScope(c, "mcp_rule")
+		mcpContextWorkflowTool(c, (&RecommendWorkflowRulesTool{TenantID: tenantID, Scope: scope}).Execute, req)
 	case "workflow_conflicts":
 		mcpContextWorkflowTool(c, (&DetectWorkflowConflictsTool{TenantID: tenantID}).Execute, req)
 	default:
@@ -150,6 +151,7 @@ func mcpRuleDebug(c *gin.Context) {
 
 func mcpRuleSave(c *gin.Context) {
 	tenantID := currentTenantID(c)
+	actorID := currentUserID(c)
 	var req mcpRuleSaveRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -161,15 +163,15 @@ func mcpRuleSave(c *gin.Context) {
 	)
 	switch normalizeMCPRuleType(req.RuleType) {
 	case "finger":
-		resp, err = saveMCPFingerprintDraft(tenantID, req)
+		resp, err = saveMCPFingerprintDraft(tenantID, req, actorID)
 	case "workflow":
-		resp, err = saveMCPWorkflowDraft(tenantID, req)
+		resp, err = saveMCPWorkflowDraft(tenantID, req, actorID)
 	case "dir":
-		resp, err = saveMCPDirDraft(tenantID, req)
+		resp, err = saveMCPDirDraft(tenantID, req, actorID)
 	case "poc":
-		resp, err = saveMCPPOCDraft(tenantID, req)
+		resp, err = saveMCPPOCDraft(tenantID, req, actorID)
 	case "active_fingerprint":
-		resp, err = saveMCPActiveFingerprintDraft(tenantID, req, c.GetString("user_id"))
+		resp, err = saveMCPActiveFingerprintDraft(tenantID, req, actorID)
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": "rule_type must be fingerprint, behavior_probe, poc, workflow or dir"})
 		return
@@ -212,7 +214,7 @@ func mcpRuleApply(c *gin.Context) {
 	}
 }
 
-func saveMCPFingerprintDraft(tenantID string, req mcpRuleSaveRequest) (gin.H, error) {
+func saveMCPFingerprintDraft(tenantID string, req mcpRuleSaveRequest, actorID string) (gin.H, error) {
 	fileName := strings.TrimSpace(req.FileName)
 	if fileName == "" {
 		fileName = "finger.yaml"
@@ -248,10 +250,10 @@ func saveMCPFingerprintDraft(tenantID string, req mcpRuleSaveRequest) (gin.H, er
 	if err := validateMCPStringListDict(content, "fingerprint draft is empty"); err != nil {
 		return nil, err
 	}
-	return saveMCPYAMLDraft(arsenal, content, "fingerprint")
+	return saveMCPYAMLDraft(arsenal, content, "fingerprint", actorID)
 }
 
-func saveMCPWorkflowDraft(tenantID string, req mcpRuleSaveRequest) (gin.H, error) {
+func saveMCPWorkflowDraft(tenantID string, req mcpRuleSaveRequest, actorID string) (gin.H, error) {
 	fileName := strings.TrimSpace(req.FileName)
 	if fileName == "" {
 		fileName = "workflow.yaml"
@@ -304,10 +306,10 @@ func saveMCPWorkflowDraft(tenantID string, req mcpRuleSaveRequest) (gin.H, error
 	if err := validateMCPWorkflowDict(content); err != nil {
 		return nil, err
 	}
-	return saveMCPYAMLDraft(arsenal, content, "workflow")
+	return saveMCPYAMLDraft(arsenal, content, "workflow", actorID)
 }
 
-func saveMCPDirDraft(tenantID string, req mcpRuleSaveRequest) (gin.H, error) {
+func saveMCPDirDraft(tenantID string, req mcpRuleSaveRequest, actorID string) (gin.H, error) {
 	fileName := strings.TrimSpace(req.FileName)
 	if fileName == "" {
 		fileName = "dir.yaml"
@@ -345,7 +347,7 @@ func saveMCPDirDraft(tenantID string, req mcpRuleSaveRequest) (gin.H, error) {
 	if err := validateMCPStringListDict(content, "dir draft is empty"); err != nil {
 		return nil, err
 	}
-	return saveMCPYAMLDraft(arsenal, content, "dir")
+	return saveMCPYAMLDraft(arsenal, content, "dir", actorID)
 }
 
 func loadMCPDictArsenal(tenantID, typ, fileName string) (*db.Arsenal, string, error) {
@@ -389,8 +391,8 @@ func mcpWorkflowRiskLevel(requested, existing string) (string, error) {
 	return db.NormalizePocRiskLevel(requested)
 }
 
-func saveMCPPOCDraft(tenantID string, req mcpRuleSaveRequest) (gin.H, error) {
-	result, err := executeCreatePOCDraft(tenantID, map[string]interface{}{"file_name": req.FileName, "content": req.Content})
+func saveMCPPOCDraft(tenantID string, req mcpRuleSaveRequest, actorID string) (gin.H, error) {
+	result, err := executeCreatePOCDraftByActor(tenantID, actorID, map[string]interface{}{"file_name": req.FileName, "content": req.Content})
 	if err != nil {
 		return nil, err
 	}
@@ -405,12 +407,12 @@ func saveMCPPOCDraft(tenantID string, req mcpRuleSaveRequest) (gin.H, error) {
 	return resp, nil
 }
 
-func saveMCPYAMLDraft(arsenal *db.Arsenal, content, ruleType string) (gin.H, error) {
+func saveMCPYAMLDraft(arsenal *db.Arsenal, content, ruleType, actorID string) (gin.H, error) {
 	out := []byte(content)
 	if len(out) > 0 && out[len(out)-1] != '\n' {
 		out = append(out, '\n')
 	}
-	saved, approvedChanged, err := saveTenantArsenalDraft(arsenal.TenantID, arsenal.Type, arsenal.FileName, string(out), "")
+	saved, approvedChanged, err := saveTenantArsenalDraft(arsenal.TenantID, arsenal.Type, arsenal.FileName, string(out), actorID)
 	if err != nil {
 		return nil, err
 	}

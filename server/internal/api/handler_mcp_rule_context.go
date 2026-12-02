@@ -340,7 +340,7 @@ func mcpContextWorkflowLinks(c *gin.Context, tenantID, productName, pocName stri
 	wfQuery.Order("updated_at desc").Limit(limit).Find(&workflows)
 
 	var hits []db.FingerprintHit
-	hitQuery := db.DB.Where("tenant_id = ? AND product_name <> ''", tenantID)
+	hitQuery := newCopilotToolScope(c, "mcp_rule").applyProjectScope(db.DB.Where("tenant_id = ? AND product_name <> ''", tenantID))
 	if productFilter != "" {
 		hitQuery = hitQuery.Where("LOWER(product_name) LIKE ?", "%"+productFilter+"%")
 	}

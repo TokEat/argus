@@ -8,12 +8,12 @@
 
 ### ADR-001：以双向棘轮（Bidirectional Ratchet）与静态契约测试固化模块复杂度边界
 - **背景**：原 `.source-size-baseline` 仅阻止文件超过历史记录值，文件瘦身或删除后基线未自动收紧（如 `TaskManagement.tsx` 实际 1,071 行但基线仍为 2,762 行，且存在 5 个已删除或已达标的残留项），甚至出现单行 2,000+ 字符压缩 JSX 绕过行数检查的现象。
-- **决策**：升级 `tools/source-size-check` 为严格双向棘轮：① 禁止不存在的文件留在基线；② 禁止已满足阈值（Go ≤ 800 行、TS/TSX ≤ 700 行）的文件留在基线；③ 禁止基线上限高于文件实际行数（零回涨缓冲）；④ 增加超长单行代码检测；⑤ 配合 Go/TS 架构依赖边界测试纳入 `make ci`。
-- **取舍**：每次拆分超大文件时同步更新或移除对应基线条目，直至历史超标债务完全清零。
+- **决策**：升级 `tools/source-size-check` 为严格零债务双向门禁：① `Makefile` 强制 `--max-baseline-entries 0`，彻底禁止 `.source-size-baseline` 重新积累历史豁免（Go ≤ 800 行、TS/TSX ≤ 700 行）；② 对 `.ts`/`.tsx` 强制单行 ≤ 600 字符上限，防止压缩单行 JSX 绕过行数检查；③ 配合 Go AST 与前端 Vitest 架构依赖边界测试纳入 `make ci`。
+- **取舍**：已将全部 41 个历史超标文件按深模块职责拆解完毕，`.source-size-baseline` 已归零并锁定。
 
 ### ADR-002：消除 Scanner 全局可变状态，确立 `ScanContext` 与局部实例为唯一执行载体
 - **背景**：`scanner/common/icmp.go`（`AliveHosts`/`ExistHosts`/`livewg`）和 `scanner/gopocs`（包级可变字典字符串）在 Agent 多 Worker 并发执行时存在真实数据竞态与跨任务串扰；`engine/runtime_legacy.go` 在已有类型别名情况下仍手写逐字段转换函数，导致 `Tag` 与 `RiskLevel` 字段静默丢失。
-- **决策**：① 删除 `engine/runtime_legacy.go` 中违反 Deletion Test 的冗余逐字段转换函数，直接利用类型别名无损传递；② 将 ICMP 探活重构为无全局状态的 `icmpProber` 实例；③ 将 GoPoc 字典加载收敛为并发安全、按 `RuleConfigDir` 解析的快照读取，并保持 `scanner/gopocs/dict/` 与 `scanner/common/config/dict/` 单一权威同步。
+- **决策**：① 删除原 `engine/runtime_legacy.go` 中违反 Deletion Test 的冗余逐字段转换函数并将其重命名为语义准确的 `engine/knowledge_loader.go`；② 将 ICMP 探活重构为无全局状态的 `icmpProber` 实例；③ 将 GoPoc 字典加载收敛为并发安全、按 `DictDir` 解析的快照读取，并保持 `scanner/gopocs/dict/` 与 `scanner/common/config/dict/` 单一权威同步。
 
 ### ADR-003：在同包或明确领域层内按“深模块（Deep Modules）”拆解巨石文件，禁止引入空心转发层
 - **背景**：代码库存在两类反模式并存：一方面 `worker.go` (1,552L)、`grpc/server.go` (1,714L)、`db/db.go` (1,485L)、`TaskResults.tsx` (1,879L) 等巨石文件混杂 5–7 个正交职责；另一方面 `scanner/embed`、`scanner/internal/scanner/cdn`、`scanner/internal/scanner/discovery` 等 10–20 行浅包装包仅做 1 行透传，增加认知负担却不隐藏任何复杂性。

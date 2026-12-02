@@ -36,17 +36,42 @@ export function parseTokenClaims(token = getAuthToken()): Record<string, unknown
     }
 }
 
+function extractTokenUserId(claims: Record<string, unknown>): string {
+    if (typeof claims.user_id === 'string') return claims.user_id;
+    if (typeof claims.sub === 'string') return claims.sub;
+    return '';
+}
+
 export function setAuthSession(token: string, tenantId?: string): void {
+    const prevTenant = getTenantId('');
+    const prevUser = getSessionUserIdentity().userId;
+    const nextClaims = parseTokenClaims(token);
+    const nextUser = extractTokenUserId(nextClaims);
+    const nextTenant = tenantId || (typeof nextClaims.tenant_id === 'string' ? nextClaims.tenant_id : prevTenant);
+    const identityChanged = Boolean((prevTenant && nextTenant && prevTenant !== nextTenant) || (prevUser && nextUser && prevUser !== nextUser));
+
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(USER_ID_STORAGE_KEY);
+    localStorage.removeItem(USERNAME_STORAGE_KEY);
     localStorage.setItem(TOKEN_STORAGE_KEY, token);
     if (tenantId) {
         localStorage.setItem(TENANT_STORAGE_KEY, tenantId);
+    }
+    if (identityChanged && localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY)) {
+        localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
+        emitWindowEvent(ACTIVE_PROJECT_CHANGED_EVENT, { projectId: '' });
     }
     emitWindowEvent(SESSION_CHANGED_EVENT);
 }
 
 export function clearExpiredToken(): void {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(USER_ID_STORAGE_KEY);
+    localStorage.removeItem(USERNAME_STORAGE_KEY);
+    if (localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY)) {
+        localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
+        emitWindowEvent(ACTIVE_PROJECT_CHANGED_EVENT, { projectId: '' });
+    }
     emitWindowEvent(SESSION_CHANGED_EVENT);
 }
 

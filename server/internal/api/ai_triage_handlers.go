@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	aipkg "github.com/TokEat/argus/server/internal/ai"
@@ -222,6 +223,10 @@ func loadTriageVuln(c *gin.Context) (*db.Vulnerability, bool) {
 			return nil, false
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return nil, false
+	}
+	if !currentUserIsAdmin(c) && (strings.TrimSpace(vuln.ProjectID) == "" || !canAccessProject(c, vuln.ProjectID)) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "project not accessible"})
 		return nil, false
 	}
 	return &vuln, true

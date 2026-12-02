@@ -323,7 +323,7 @@ func registerCopilotToolsWithScope(agent *aipkg.Agent, toolNames []string, scope
 		case "task_insight":
 			tool = &GetTaskInsightTool{TenantID: tenantID, Scope: scope}
 		case "workflow_recommend":
-			tool = &RecommendWorkflowRulesTool{TenantID: tenantID}
+			tool = &RecommendWorkflowRulesTool{TenantID: tenantID, Scope: scope}
 		case "vulnerability_explain":
 			tool = &ExplainVulnerabilityTool{TenantID: tenantID, Scope: scope}
 		case "node_capacity":

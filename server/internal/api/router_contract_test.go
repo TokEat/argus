@@ -45,3 +45,31 @@ func TestNewRouterKeepsTenantAndRBACMiddleware(t *testing.T) {
 		t.Fatalf("GET /api/v1/projects without credentials status = %d, want %d", recorder.Code, http.StatusUnauthorized)
 	}
 }
+
+func TestAllAPIV1RoutesResolveToValidRBACTier(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := NewRouter(RouterDependencies{})
+
+	publicRoutes := map[string]bool{
+		"POST /api/v1/auth/login":        true,
+		"GET /api/v1/arsenals/bundle":    true,
+		"GET /api/v1/arsenals/manifest":  true,
+		"POST /api/v1/mcp/oauth/register": true,
+		"GET /api/v1/mcp/oauth/authorize": true,
+		"POST /api/v1/mcp/oauth/authorize": true,
+		"POST /api/v1/mcp/oauth/token":    true,
+	}
+
+	for _, route := range router.Routes() {
+		if !strings.HasPrefix(route.Path, "/api/v1/") {
+			continue
+		}
+		if publicRoutes[route.Method+" "+route.Path] {
+			continue
+		}
+		tier := matchPermission(route.Method, route.Path)
+		if _, ok := roleHierarchy[tier]; !ok {
+			t.Errorf("route %s %s resolved to unknown RBAC tier %q", route.Method, route.Path, tier)
+		}
+	}
+}

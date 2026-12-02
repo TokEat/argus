@@ -34,6 +34,11 @@ func (f *fakeTriageHTTPClient) StreamWithTools(ctx context.Context, cfg aipkg.Co
 
 func seedTriageVuln(t *testing.T, store *gorm.DB, mutate func(*db.Vulnerability)) db.Vulnerability {
 	t.Helper()
+	var existing db.Project
+	if err := store.Where("id = ?", "proj-1").First(&existing).Error; err != nil {
+		_ = store.Create(&db.Project{ID: "proj-1", TenantID: "default", Name: "Proj 1", OwnerUserID: "1"}).Error
+		_ = store.Create(&db.ProjectMember{TenantID: "default", ProjectID: "proj-1", UserID: "u1", Role: "member"}).Error
+	}
 	v := db.Vulnerability{
 		TenantID:   "default",
 		ProjectID:  "proj-1",
@@ -216,5 +221,41 @@ func TestOverrideVulnAIReviewWithoutReview(t *testing.T) {
 	overrideVulnAIReview(ctx)
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d", recorder.Code)
+	}
+}
+
+func TestVulnAIReviewDeniesUnauthorizedProject(t *testing.T) {
+	store := setupAITestDB(t)
+	if err := store.AutoMigrate(&db.AIFindingReview{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if err := store.Create(&db.Project{ID: "proj-secret", TenantID: "default", Name: "Secret", OwnerUserID: "other"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	secretVuln := seedTriageVuln(t, store, func(v *db.Vulnerability) {
+		v.ProjectID = "proj-secret"
+	})
+
+	getCtx, getRec := newTenantContextWithRole(http.MethodGet, "/vulns/1/ai-review", "viewer", "intruder")
+	getCtx.Params = gin.Params{{Key: "id", Value: uintToStr(secretVuln.ID)}}
+	getVulnAIReview(getCtx)
+	if getRec.Code != http.StatusForbidden {
+		t.Fatalf("unauthorized viewer GET ai-review expected 403, got %d", getRec.Code)
+	}
+
+	postCtx, postRec := newTenantContextWithRole(http.MethodPost, "/vulns/1/ai-review", "operator", "intruder")
+	postCtx.Params = gin.Params{{Key: "id", Value: uintToStr(secretVuln.ID)}}
+	retriggerVulnAIReview(postCtx)
+	if postRec.Code != http.StatusForbidden {
+		t.Fatalf("unauthorized operator POST ai-review expected 403, got %d", postRec.Code)
+	}
+
+	patchCtx, patchRec := newTenantContextWithRole(http.MethodPatch, "/vulns/1/ai-review", "operator", "intruder")
+	patchCtx.Params = gin.Params{{Key: "id", Value: uintToStr(secretVuln.ID)}}
+	patchCtx.Request = httptest.NewRequest(http.MethodPatch, "/vulns/1/ai-review", strings.NewReader(`{"verdict":"confirmed"}`))
+	patchCtx.Request.Header.Set("Content-Type", "application/json")
+	overrideVulnAIReview(patchCtx)
+	if patchRec.Code != http.StatusForbidden {
+		t.Fatalf("unauthorized operator PATCH ai-review expected 403, got %d", patchRec.Code)
 	}
 }

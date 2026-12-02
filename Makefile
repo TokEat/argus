@@ -161,7 +161,7 @@ cloud-smoke:
 	cd server && go test ./internal/api -run TestCloudProviderMockSmoke -count=1
 
 source-size-check:
-	go run ./tools/source-size-check --root . --baseline .source-size-baseline
+	go run ./tools/source-size-check --root . --baseline .source-size-baseline --max-baseline-entries 0
 
 brand-check:
 	go run ./tools/brand-check --root .

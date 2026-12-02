@@ -227,6 +227,7 @@ func (t *GetTaskInsightTool) Execute(ctx context.Context, input json.RawMessage)
 
 type RecommendWorkflowRulesTool struct {
 	TenantID string
+	Scope    CopilotToolScope
 }
 
 func (t *RecommendWorkflowRulesTool) Name() string {
@@ -292,7 +293,7 @@ func (t *RecommendWorkflowRulesTool) Execute(ctx context.Context, input json.Raw
 	}
 
 	var products []string
-	productQuery := db.DB.WithContext(ctx).Model(&db.FingerprintHit{}).Where("tenant_id = ? AND product_name <> ''", t.TenantID)
+	productQuery := t.Scope.applyProjectScope(db.DB.WithContext(ctx).Model(&db.FingerprintHit{}).Where("tenant_id = ? AND product_name <> ''", t.TenantID))
 	if productName != "" {
 		productQuery = productQuery.Where("LOWER(product_name) LIKE ?", "%"+strings.ToLower(productName)+"%")
 	}

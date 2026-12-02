@@ -81,15 +81,29 @@ Node (仅租约提交阶段) -> RootTask -> TaskBatch (按 sequence ASC) -> SubT
 
 | 领域 | 识别到的核心架构熵 / 规范偏离 | 目标标准态（Canonical Implementation） |
 | :--- | :--- | :--- |
-| 1. UI 组件与设计系统 | `index.css` 外网 Google Fonts 阻塞、嵌套 `ConfigProvider`、6 套冲突的严重度配色表、12 页重复手写 `NetworkCanvas` 页头且后台不暂停动画、`.ant-table-body` 全局硬设 `min-height: 550px` | 本地系统字体栈、单一权威 `constants/severity.ts`、支持 `visibilitychange` 与 `prefers-reduced-motion` 自动休眠的页头骨架、消除全局表格高度污染 |
-| 2. 业务逻辑与领域模型 | `engine/runtime_legacy.go` 冗余逐字段拷贝静默丢弃 `Tag` (`"cdn"`) 与 `RiskLevel`；`ScanStageOrchestrator` 混在 `api` 包且派发绕过 `controller_push` | 直接使用类型别名零损传递；统一派生批次走标准派发通道；核心领域逻辑与 HTTP 解耦 |
-| 3. API 接口与数据契约 | `api.ts` (1,511L) 与 `typings.d.ts` (1,682L) 巨石堆积、裸 `axios`/`XMLHttpRequest`/`fetch` 绕过拦截器、`Promise.reject(string)` 导致页面吞错、部分路径参数漏 `encodeURIComponent` | 按业务域模块化拆分 `services/domains/*`、类型化 `TypedRequest` + 统一 `getErrorMessage` + 共享 `sse.ts` / 上传 / Blob 下载器、全量路径参数编码 |
-| 4. 状态管理与数据流 | 前端 `connectWebSocket` 重连后旧句柄无法关闭新 Socket 导致泄漏、4 个页面开空转 WS、`TaskManagement` `'Running'` vs `'RUNNING'` 大小写失配导致脉冲失效 | 句柄化可销毁 `WebSocketClient`、收紧 `normalizeTaskStatus(): TaskState` 联合类型、统一 `Session` 工具管理登录态与项目切换 |
-| 5. 数据访问与缓存 | `BatchWriter` 重置已处置漏洞状态且吞错无停机排水、`AddResultAsync` 未知任务回退 `"default"` 租户、`lockRetryableSubTask` 锁序反转、`rule_catalog` 运行期残留 `AutoMigrate` | 修复 Upsert 列集合与优雅 `FlushBatchWriters`、未知任务失败关闭、严格遵守 `RootTask -> SubTask` 锁序、移除运行期 `AutoMigrate` |
-| 6. 配置与环境变量 | `server` 环境变量散落且内嵌 `/mcp` 丢失 `ARGUS_YAKSHA_URL` 硬编码 `127.0.0.1:8790`；Scanner 三处默认值不一致；`gopocs` 忽略 `RuleConfigDir` | 集中化 `ServerConfig` 注入 `YakshaURL`；对齐 Scanner 默认配置与强类型 YAML 规则加载器；`gopocs` 按 `RuleConfigDir` 加载字典并与 `common/config/dict` 同步 |
-| 7. 错误处理与重试机制 | `cdn.LookupCNAME` 漏 `continue` 吞错断路；`db/task_backoff.go` 非线程安全 `rand.New` 竞态；内存队列 `NackTask` 空实现丢任务；RabbitMQ `QueueDeclarePassive` 404 关停共享 Channel；失联节点回收漏重签 `CredentialBundle` | 修复 DNS 轮询回退、改用并发安全 `math/rand/v2`、补齐内存队列 `deliveryID` 与 `pendingAcks` 重回队、安全探测专属队列、统一节点租约回收重签 `CredentialBundle` |
-| 8. 日志与可观测性 | `common/icmp.go` 向 `stdout` 裸打文本污染 `-ot json` JSONL 流；`AIToolInvocation` 有表有查询 API 但无写入导致审计恒空；部分草稿/字典修改漏写 `ArsenalEvent` | 存活探测日志走 `gologger`/stderr 保持 JSONL 纯净；打通 Copilot 工具调用脱敏审计落库；统一规则治理审计事件 |
-| 9. 权限与身份认证 | Copilot 工具漏传非管理员 `accessibleProjectIDs`；被封禁 MCP OAuth Token 可直连 `/api/v1/*`；`dispatch`/`sentinel` 选点漏 `tenant_id` 过滤；JWT 缺 `role` 回退 `"admin"`；部分只读详情/子域字典路由漏配 RBAC | Copilot 工具强制注入项目级授权作用域；`TenantMiddleware` 同步拦截封禁 MCP Token；调度与哨兵选点强制租户隔离；缺省角色 fail-closed 为 `"viewer"`；补齐路由权限表与契约单测 |
-| 10. 命名、目录结构与模块边界 | `.source-size-baseline` 存在 46 个超标/过期债务条目（最高 2,762 行）；`server -> scanner/common/report` 与 `api -> cloud/aliyun` 跨层耦合；存在空包 `scanner/embed` 与废弃脚本 | 按深模块原则拆解全部超大文件并清零/收敛 `.source-size-baseline`；将 `SanitizeCredentialEvidence` 下沉至 `shared/proto/go/scanpolicy`；通过 `cloud` 接口隔离阿里云类型 |
-| 11. 工具函数与公共基础设施 | 6 套 API/DB 幂等模板代码、8 个重复 `sha256Hex`、6 个 `constantTimeEqual`、4 套在线调试等待逻辑、双份 `protection_*.go` | 提炼单一权威公共基础设施，彻底迁移旧调用方并删除冗余副本 |
-| 12. 测试、构建与开发工具链 | `.gitignore` 未锚定规则误伤源码、`ci.yml` 缺 PR/Push 自动触发、`Makefile` 双跑全量 Go 测试、`source-size-check` 单向松弛不防回涨与压行、ESLint 关闭 `no-explicit-any` 且存 16 处 Hook 告警 | 锚定 `.gitignore`、补齐 CI 触发器与单次带覆盖率测试、升级 `source-size-check` 双向棘轮 + 单行长度门禁 + 架构依赖契约测试、修复全部 Lint 告警并开启生产 `no-explicit-any` |
+| 1. UI 组件与设计系统 | `index.css` 外网 Google Fonts 阻塞、嵌套 `ConfigProvider`、多套冲突的严重度配色表、`NetworkCanvas` 后台不暂停动画、`.ant-table-body` 全局硬设 `min-height: 550px` | ✅ 已收敛：本地系统字体栈、单一权威 `constants/theme.ts` 与 `constants/severity.ts`、支持 `visibilitychange` 与 `prefers-reduced-motion` 自动休眠的画布、消除全局表格高度污染 |
+| 2. 业务逻辑与领域模型 | 旧 `engine/runtime_legacy.go` 冗余逐字段拷贝静默丢弃 `Tag` (`"cdn"`) 与 `RiskLevel`；`ScanStageOrchestrator` 回收绕过 `controller_push` | ✅ 已收敛：重命名为 `knowledge_loader.go` 并删除有损转换函数；统一派生批次与租约回收走标准派发通道 |
+| 3. API 接口与数据契约 | `api.ts` (1,511L) 与 `typings.d.ts` (1,682L) 巨石堆积、裸 `axios`/`XMLHttpRequest`/`fetch` 绕过拦截器、`Promise.reject(string)` 导致页面吞错、部分路径参数漏 `encodeURIComponent` | ✅ 已收敛：拆分为 `services/api/*` 8 个领域模块 + 5 个类型文件、类型化 `TypedHttpClient` + `extractErrorMsg` + 共享 `sse.ts` / 上传 / Blob 下载器、全量路径参数编码 |
+| 4. 状态管理与数据流 | 前端 `connectWebSocket` 重连后旧句柄无法关闭新 Socket 导致泄漏、`TaskManagement` `'Running'` vs `'RUNNING'` 大小写失配导致脉冲失效、`TaskResults` 非受控 `defaultValue` 过滤框失步 | ✅ 已收敛：句柄安全 `ws.ts`、收紧 `normalizeTaskStatus(): TaskState`、统一 `utils/session.ts` 管理会话与项目切换、全受控过滤状态 |
+| 5. 数据访问与缓存 | `BatchWriter` 重置已处置漏洞状态且吞错、`AddResultAsync` 未知任务回退 `"default"` 租户、`lockRetryableSubTask` 锁序反转、`rule_catalog` 运行期残留 `AutoMigrate` | ✅ 已收敛：保留漏洞处置状态并记录写库错误、未知任务 fail-closed、严格遵守 `RootTask -> SubTask` 锁序、移除运行期 `AutoMigrate` 并补齐 GORM 模型 AST 契约测试 |
+| 6. 配置与环境变量 | `server` 内嵌 `/mcp` 丢失 `ARGUS_YAKSHA_URL` 硬编码 `127.0.0.1:8790`；Scanner 加载器弱类型强转易 panic；`gopocs` 全局字典竞态 | ✅ 已收敛：`RouterDependencies` 显式注入 `YakshaURL`；强类型 YAML 规则加载器；`gopocs/dictionaries.go` 只读内嵌基线 + 按 `DictDir` 隔离解析 |
+| 7. 错误处理与重试机制 | `cdn.LookupCNAME` 漏 `continue` 吞错断路；`db/task_backoff.go` 非线程安全 `rand.New` 竞态；内存队列 `NackTask` 空实现丢任务；RabbitMQ `QueueDeclarePassive` 404 关停共享 Channel；失联节点回收漏重签 `CredentialBundle` | ✅ 已收敛：修复 DNS 轮询回退、改用并发安全 `math/rand/v2`、补齐内存队列 `deliveryID` 与 `pendingAcks` 重回队、短生命周期独立探测 Channel、统一节点租约回收重签 `CredentialBundle` |
+| 8. 日志与可观测性 | `common/icmp.go` 裸打文本与竞态；`AIToolInvocation` 有表有查询 API 但无写入导致审计恒空；部分草稿/字典修改漏写 `ArsenalEvent` | ✅ 已收敛：实例隔离 `icmpProber`；`auditedCopilotTool` 持久化脱敏审计记录；`arsenal_governance.go` 统一规则治理审计事件 |
+| 9. 权限与身份认证 | Copilot 工具漏传非管理员 `accessibleProjectIDs`；被封禁 MCP OAuth Token 可直连 `/api/v1/*`；`dispatch`/`sentinel` 选点漏 `tenant_id` 过滤；JWT 缺 `role` 回退 `"admin"`；部分路由漏配显式 RBAC | ✅ 已收敛：`CopilotToolScope` 强制项目隔离；`TenantMiddleware` 实时拦截封禁 MCP Token；调度与哨兵强制租户隔离；缺省角色 fail-closed 为 `"viewer"`；确定性 `matchPermission` 与路由完整性单测 |
+| 10. 命名、目录结构与模块边界 | `.source-size-baseline` 存在 41 个超标债务项；`api -> cloud/aliyun` 与 `components -> pages/taskResultTabs` 跨层耦合；存在已废弃的 `scanner/embed`、`common/icmp.go`、`utils/cdn` | ✅ 已收敛：全部 41 个超大文件按深模块拆解并实现 `.source-size-baseline` **0 例外清零**；通过 `cloud/catalog.go` 与 `utils/taskResultTabs.ts` 解除跨层耦合；删除废弃包并由自动边界测试守护 |
+| 11. 工具函数与公共基础设施 | 6 套 API/DB 幂等账本重复实现、4 套规则治理写路径、5 套在线调试会话生命周期管理 | ✅ 已收敛：提炼 `db/idempotency_common.go`、`api/idempotency_common.go`、`api/arsenal_governance.go` 与 `api/debug.go` 单一权威基础设施 |
+| 12. 测试、构建与开发工具链 | `.gitignore` 未锚定规则误伤源码、`ci.yml` 缺 PR/Push 自动触发、`Makefile` 双跑全量 Go 测试、`source-size-check` 单向松弛不防压行、ESLint 关闭 `no-explicit-any` 且存 Hook 告警 | ✅ 已收敛：锚定 `.gitignore`、补齐 CI 自动触发与单次带覆盖率测试、`source-size-check` 强制 `--max-baseline-entries 0` + TS/TSX 单行 ≤ 600 字符、ESLint 启用 `no-explicit-any: error` 与 `exhaustive-deps: error`、新增三端架构契约测试 |
+
+---
+
+## 4. 机器可执行架构约束（Enforceable Architecture Gates）
+
+| 门禁 / 契约测试 | 位置 | 拦截的回归风险 |
+| :--- | :--- | :--- |
+| 源码体积与单行长度零债务门禁 | `tools/source-size-check` (`make source-size-check`) | Go > 800 行、TS/TSX > 700 行、`.source-size-baseline` 非空（`--max-baseline-entries 0`）、TS/TSX 单行 > 600 字符压行绕过 |
+| Scanner / Shared 依赖边界与废弃包防复活测试 | `scanner/internal/engine/arch_boundaries_test.go` | `shared/proto` 反向依赖业务层、`scanner` 依赖 `server`/`mcp`、已删除的 `icmp.go` / `utils/cdn` / `runtime_legacy.go` 被重新引入 |
+| Server 跨层与云厂商解耦测试 | `server/internal/api/arch_boundaries_test.go` | `server` 直接导入 `scanner`、`internal/api` 业务代码越过 `internal/cloud` 直接导入 `cloud/aliyun` 具体实现 |
+| GORM 模型与迁移链完整性测试 | `server/internal/db/schema_contract_test.go` / `schema_version_test.go` | 新增 GORM 模型漏注册 `schemaModels()`、`RequiredSchemaVersion` 与 `deploy/db/init` 最新迁移脱节 |
+| `/api/v1` 路由与 RBAC 契约测试 | `server/internal/api/router_contract_test.go` / `security_governance_test.go` | 新增 HTTP 路由偏离 `/api/v1` 路由摘要、RBAC 权限层级解析异常或默认角色失守 |
+| 前端单向分层与状态 SSoT 测试 | `server-ui/src/architecture.test.ts` | `constants`/`utils`/`services`/`components` 反向依赖 `pages`/`layouts`、组件绕过 `utils/session.ts` 裸读写会话 `localStorage`、重复定义 `normalizeSeverity` |
+| 前端严格静态类型与 Hook 门禁 | `server-ui/eslint.config.js` (`npm --prefix server-ui run lint`) | 生产源码引入显式 `any`、React Hook 缺失依赖、渲染期读写 Ref |
