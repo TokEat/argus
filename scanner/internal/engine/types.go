@@ -86,12 +86,12 @@ type PhaseEvent struct {
 // Unit=true（单元模式）：Done 与 Total 同口径（如端口扫描 connect 尝试数），
 // 可显示 done/total 占比；Rate 为吞吐（单元/秒），EtaMillis 为预计剩余毫秒。
 type ProgressEvent struct {
-	Phase     string `json:"phase"`       // 当前阶段标识
-	Done      int    `json:"done"`        // 已完成活动计数（本阶段累计）
-	Total     int    `json:"total"`       // 输入总数；0 表示总量未知（仅表示"有活动"）
-	Unit      bool   `json:"unit,omitempty"`    // true=单元计数模式（done/total 同口径）
+	Phase     string  `json:"phase"`            // 当前阶段标识
+	Done      int     `json:"done"`             // 已完成活动计数（本阶段累计）
+	Total     int     `json:"total"`            // 输入总数；0 表示总量未知（仅表示"有活动"）
+	Unit      bool    `json:"unit,omitempty"`   // true=单元计数模式（done/total 同口径）
 	Rate      float64 `json:"rate,omitempty"`   // 单元模式吞吐（单元/秒）
-	EtaMillis int64  `json:"eta_ms,omitempty"`  // 单元模式预计剩余毫秒
+	EtaMillis int64   `json:"eta_ms,omitempty"` // 单元模式预计剩余毫秒
 }
 
 // Pipeline 扫描阶段常量

@@ -6,13 +6,6 @@
 # - Listed files may not exceed their recorded ceiling.
 # - Listed files that shrink must tighten their ceiling; files <= threshold or
 #   deleted must be removed from this file immediately.
-scanner/common/report/session.go 806
-scanner/ddout/ddout.go 992
-scanner/internal/agent/worker.go 1552
-scanner/internal/agent/worker_test.go 1601
-scanner/internal/engine/pipeline.go 992
-scanner/internal/scanner/web/probe.go 914
-scanner/internal/scanner/web/probe_test.go 1009
 server-ui/src/components/GlobalAIChatDrawer.tsx 1431
 server-ui/src/pages/AIConfig.tsx 1187
 server-ui/src/pages/AssetDiscovery.test.tsx 734
@@ -45,5 +38,3 @@ server/internal/db/task_lifecycle_test.go 871
 server/internal/grpc/server.go 1714
 server/internal/grpc/server_test.go 1691
 server/internal/scheduler/queue.go 900
-shared/proto/go/scanplan/contract.go 940
-tools/arsenal-sync/main.go 888

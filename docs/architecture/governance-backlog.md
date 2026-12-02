@@ -12,9 +12,9 @@
 | **Batch 1** | ✅ 已完成 | 修复 `.gitignore` 未锚定规则导致的仓库构建/测试基线断裂与 macOS 端口扫描测试阻塞 | 全模块 Go 测试、内嵌 Nuclei 预算测试、前端构建与静态检查 100% 恢复通过 | `13e463b` |
 | **Batch 2** | ✅ 已完成 | 建立单一权威架构地图（`architecture-map.md`）、ADR 与待确认清单（`adr.md`）、治理任务池（`governance-backlog.md`） | 文档索引闭环，`brand-check` 通过 | `b5c9f2b` |
 | **Batch 3** | ✅ 已完成 | 工程门禁强化：升级 `source-size-check` 双向棘轮、清理过期基线、修复 `ci.yml` 自动触发与 `Makefile` 双跑测试、修复构建脚本临时产物残留 | `tools/source-size-check` 单测 + `make source-size-check` 零过期/虚高项 | `2f0c017` |
-| **Batch 4** | ✅ 已完成 | Scanner 降熵与并发安全：删除 `runtime_legacy.go` 有损类型拷贝（修复 `Tag`/`RiskLevel` 丢失）、消除 `icmp.go` 与 `gopocs` 全局竞态、修复 `cdn.LookupCNAME` 断路、强类型化 CLI YAML 加载、清理死代码与薄转发层 | `go test -race ./scanner/... ./tools/...` 全绿，新增回归单测覆盖 | 已提交 |
-| **Batch 5** | 🔄 进行中 | Scanner / 共享契约 / 工具链深模块拆解：`scanplan/contract.go` (+ `targetutil` IPv6 修复)、`arsenal-sync` 与 `materialize` 统一、`report/session.go`、`ddout.go`、`web/probe.go`、`engine/pipeline.go`、`agent/worker.go` | Scanner、Shared、Tools 全部文件降至 800 行阈值内并移出 `.source-size-baseline` | - |
-| **Batch 6** | ⏳ 待执行 | Server 权限、租户隔离与审计加固：Copilot 工具项目级授权隔离 + `AIToolInvocation` 审计落库、`TenantMiddleware` 拦截封禁 MCP Token、`dispatch`/`sentinel` 租户隔离、缺省角色 fail-closed、RBAC 确定性匹配与路由完整性契约测试 | `cd server && go test -race ./internal/api/... ./internal/dispatch/... ./internal/sentinel/...` | - |
+| **Batch 4** | ✅ 已完成 | Scanner 降熵与并发安全：删除 `runtime_legacy.go` 有损类型拷贝（修复 `Tag`/`RiskLevel` 丢失）、消除 `icmp.go` 与 `gopocs` 全局竞态、修复 `cdn.LookupCNAME` 断路、强类型化 CLI YAML 加载、清理死代码与薄转发层 | `go test -race ./scanner/... ./tools/...` 全绿，新增回归单测覆盖 | `e6be3c7` |
+| **Batch 5** | ✅ 已完成 | Scanner / 共享契约 / 工具链深模块拆解：`scanplan/contract.go` (+ `targetutil` IPv6 修复)、`arsenal-sync` `active_fingerprint` 支持与 `materialize` 防软链覆盖、`report/session.go`、`ddout.go` (`useColor` 原子化)、`web/probe.go`、`engine/pipeline.go`、`agent/worker.go` | Scanner、Shared、Tools 全部 9 个超大文件降至 800 行内并移出 `.source-size-baseline` | 已提交 |
+| **Batch 6** | 🔄 进行中 | Server 权限、租户隔离与审计加固：Copilot 工具项目级授权隔离 + `AIToolInvocation` 审计落库、`TenantMiddleware` 拦截封禁 MCP Token、`dispatch`/`sentinel` 租户隔离、缺省角色 fail-closed、RBAC 确定性匹配与路由完整性契约测试 | `cd server && go test -race ./internal/api/... ./internal/dispatch/... ./internal/sentinel/...` | - |
 | **Batch 7** | ⏳ 待执行 | Server 数据与运行时健壮性：闭合 `deploy/db` 迁移版本链与 `VerifyDatabaseReady` 漏检、修复 `task_backoff` 随机数竞态、修复 `BatchWriter` Upsert 与孤儿租户回退、修正 `lockRetryableSubTask` 锁序、补齐 `scheduler` 内存队列 `deliveryID`/NACK 与 RabbitMQ 安全探测、统一节点租约回收重签 `CredentialBundle` | `cd server && go test -race ./...` + 临时容器 `db-verify` | - |
 | **Batch 8** | ⏳ 待执行 | Server 重复实现归一：合并 6 套 API/DB 幂等账本内核、收敛 4 套规则草稿/审批写路径与 `ArsenalEvent` 审计、建立单一 `ServerConfig` 修复内嵌 `/mcp` `YakshaURL`、统一在线调试会话服务、解耦 `cloud_handler` 阿里云具体类型 | 净删数百行重复样板，修复 `task_append` 并发重放 500 → 409 | - |
 | **Batch 9** | ⏳ 待执行 | Server 超大文件深模块拆解：`db/db.go`、`db/rule_catalog.go`、`grpc/server.go`、`scheduler/queue.go`、`cloud/aliyun/ecs.go` 及 `api/` 下超标业务与测试文件 | Server 全部 Go 文件降至 800 行阈值内并移出 `.source-size-baseline` | - |
@@ -42,3 +42,11 @@
   4. 建立 `scanner/gopocs/dictionaries.go` 只读内嵌基线与按 `HostInfo.DictDir` 解析机制（补齐 `dm.txt`、`kingbase.txt`、`vnc.txt`、`machineKeys.txt` 外部覆盖能力），消除 `initDic` 与 `loadMachineKeys` 对包级字符串的并发写竞态。
   5. 将 `scanner/common/flag.go` 中易 panic 的 `map[string]interface{}` 强转重构为强类型 YAML 解析并保留 `RiskLevel`；删除已确认无调用方的 `scanner/embed`、`tools/convert_arsenal.go`、`tools/import_dict.go`、`DeleteReportWithNoResult`、`ExtractResponse`、`PortTOP100`、`common.Flag()`、`gopoc.Dispatch`/`DispatchMachine`。
 - **验证**：`go test -race ./scanner/... ./tools/...`、`make source-size-check`、`make brand-check` 全部通过。
+
+### Batch 5 — Scanner、共享契约与工具链深模块拆解
+- **措施**：
+  1. 修复 `shared/proto/go/targetutil/targetutil.go` 对 IPv6 URL 归一化缺失方括号的缺陷（改用 `net.JoinHostPort`），并将 `shared/proto/go/scanplan/contract.go` 按计划契约与断点恢复契约拆分为 `contract.go` + `checkpoint.go`。
+  2. 为 `tools/arsenal-sync` 补齐 `active_fingerprint` / `active-fingerprints/` 导出、对比与原子替换支持；将防符号链接覆盖（`rejectSymlink`）移植至 `scanner/internal/arsenal/materialize.go`；将 `tools/arsenal-sync/main.go` 拆分为 CLI 编排与 `fs_ops.go`。
+  3. 将 `scanner/ddout/color.go` 中包级 `useColor` 升级为 `atomic.Bool`，并将 `scanner/ddout/ddout.go` 拆分为生命周期（`ddout.go`）、Web 聚合块（`web_blocks.go`）与序列化/文本渲染（`format_codec.go`）；将 `scanner/common/report/session.go` 拆分为会话管理与 `normalize.go`。
+  4. 将 `scanner/internal/scanner/web/{probe.go,probe_test.go}`、`scanner/internal/engine/pipeline.go`、`scanner/internal/agent/{worker.go,worker_test.go}` 按职责拆解为深模块单元，从 `.source-size-baseline` 彻底移除全部 9 个 Scanner/Shared/Tools 历史债务项（剩余基线由 41 降至 32）。
+- **验证**：`go test -race`（覆盖 `shared/proto`、`scanner`、`tools` 全受影响包）、`make source-size-check`、`make brand-check` 全部通过。

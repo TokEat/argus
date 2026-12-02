@@ -2,20 +2,21 @@ package ddout
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/logrusorgru/aurora"
 )
 
-var useColor bool
+var useColor atomic.Bool
 
 // SetUseColor toggles ANSI highlighting for interactive text stdout.
 // Files and JSON stay uncolored.
 func SetUseColor(enabled bool) {
-	useColor = enabled
+	useColor.Store(enabled)
 }
 
 func colorizeFindingLine(line string) string {
-	if !useColor || line == "" {
+	if !useColor.Load() || line == "" {
 		return line
 	}
 	au := aurora.NewAurora(true)
