@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, Button, DatePicker, Empty, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd';
 import { FileTextOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -99,49 +99,49 @@ const AgentLogs: React.FC = () => {
         return filters;
     }, [queryAgentID]);
 
-	const fetchNodes = async () => {
-		const result = await getNodes();
-		const normalized = asArray(result);
-		setNodes(normalized);
-		const initialAgent = queryAgentID || normalized[0]?.AgentID;
-		if (initialAgent && (queryAgentID || !form.getFieldValue('agent_id'))) {
-			form.setFieldValue('agent_id', initialAgent);
-		}
-    };
+    const fetchNodes = useCallback(async () => {
+        const result = await getNodes();
+        const normalized = asArray(result);
+        setNodes(normalized);
+        const initialAgent = queryAgentID || normalized[0]?.AgentID;
+        if (initialAgent && (queryAgentID || !form.getFieldValue('agent_id'))) {
+            form.setFieldValue('agent_id', initialAgent);
+        }
+    }, [form, queryAgentID]);
 
-    const rangeToQuery = (range: dayjs.Dayjs[] = []) => ({
+    const rangeToQuery = useCallback((range: dayjs.Dayjs[] = []) => ({
         since: range[0] ? range[0].valueOf() : undefined,
         until: range[1] ? range[1].valueOf() : undefined,
-    });
+    }), []);
 
-    const fetchRetention = async () => {
+    const fetchRetention = useCallback(async () => {
         const result = await getAgentLogRetention();
         setRetentionDays(result.retention_days || 14);
-    };
+    }, []);
 
-	const fetchAlerts = async () => {
-		const [rules, events] = await Promise.all([
-			listAgentLogAlertRules(),
-			listAgentLogAlerts({ agent_id: form.getFieldValue('agent_id'), limit: 20 }),
-		]);
-		setAlertRules(asArray(rules));
-		setAlertEvents(asArray(events));
-	};
+    const fetchAlerts = useCallback(async () => {
+        const [rules, events] = await Promise.all([
+            listAgentLogAlertRules(),
+            listAgentLogAlerts({ agent_id: form.getFieldValue('agent_id'), limit: 20 }),
+        ]);
+        setAlertRules(asArray(rules));
+        setAlertEvents(asArray(events));
+    }, [form]);
 
-    const fetchSummary = async (values = form.getFieldsValue()) => {
+    const fetchSummary = useCallback(async (values = form.getFieldsValue()) => {
         const range = values.range || [];
-		const result = await getAgentLogSummary({
-			agent_id: values.agent_id,
-			limit: 10,
-			...rangeToQuery(range),
-		});
-		const normalized = normalizeSummary(result);
-		setSummary(normalized);
-		setHistoricalAgentIDs(normalized.agents || []);
-		setRetentionDays(normalized.retention_days || retentionDays);
-	};
+        const result = await getAgentLogSummary({
+            agent_id: values.agent_id,
+            limit: 10,
+            ...rangeToQuery(range),
+        });
+        const normalized = normalizeSummary(result);
+        setSummary(normalized);
+        setHistoricalAgentIDs(normalized.agents || []);
+        setRetentionDays((prev) => normalized.retention_days || prev);
+    }, [form, rangeToQuery]);
 
-    const fetchLogs = async () => {
+    const fetchLogs = useCallback(async () => {
         const values = form.getFieldsValue();
         persistFilters(values);
         if (!values.agent_id) {
@@ -158,7 +158,7 @@ const AgentLogs: React.FC = () => {
                 q: values.q,
                 ...rangeToQuery(range),
             });
-			setLogs(asArray(result));
+            setLogs(asArray(result));
             await fetchSummary(values);
             await fetchAlerts();
         } catch (error) {
@@ -166,7 +166,7 @@ const AgentLogs: React.FC = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [fetchAlerts, fetchSummary, form, rangeToQuery]);
 
     useEffect(() => {
         fetchNodes().catch(() => message.error('加载节点失败'));
@@ -183,13 +183,13 @@ const AgentLogs: React.FC = () => {
             },
         });
         return () => ws.close();
-    }, []);
+    }, [fetchAlerts, fetchLogs, fetchNodes, fetchRetention, form]);
 
     useEffect(() => {
         if (selectedAgentID) {
-            fetchLogs();
+            void fetchLogs();
         }
-    }, [selectedAgentID]);
+    }, [fetchLogs, selectedAgentID]);
 
     const handleSaveRetention = async () => {
         setRetentionSaving(true);

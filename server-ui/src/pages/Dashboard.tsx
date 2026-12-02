@@ -31,28 +31,11 @@ import {
     getRecentHighVulns,
 } from '../services/api';
 import { getTaskStatusMeta, normalizeTaskStatus } from '../utils/taskStatus';
+import { getSeverityColor, getSeverityLabel, getSeverityOrder } from '../constants/severity';
 import { ACTIVE_PROJECT_CHANGED_EVENT, getOptionalActiveProjectId } from '../utils/session';
 import { useAutoContext } from '../contexts/GlobalAIContext';
 
 const { Text, Title } = Typography;
-
-const severityMeta: Record<string, { label: string; color: string; order: number }> = {
-    critical: { label: '严重', color: '#ef4444', order: 1 },
-    high: { label: '高危', color: '#f97316', order: 2 },
-    medium: { label: '中危', color: '#f59e0b', order: 3 },
-    low: { label: '低危', color: '#10b981', order: 4 },
-    info: { label: '信息', color: '#64748b', order: 5 },
-    unknown: { label: '未知', color: '#94a3b8', order: 6 },
-};
-
-const normalizeSeverity = (value?: string) => (value || 'unknown').trim().toLowerCase() || 'unknown';
-
-const severityLabel = (value?: string) => {
-    const key = normalizeSeverity(value);
-    return severityMeta[key]?.label || value || '未知';
-};
-
-const severityColor = (value?: string) => severityMeta[normalizeSeverity(value)]?.color || '#94a3b8';
 
 type QueueDepthInfo = {
     depth: Record<string, number>;
@@ -247,11 +230,11 @@ const Dashboard: React.FC = () => {
     ];
 
     const severityData = [...severityDist]
-        .sort((a, b) => (severityMeta[normalizeSeverity(a.severity)]?.order || 99) - (severityMeta[normalizeSeverity(b.severity)]?.order || 99))
+        .sort((a, b) => getSeverityOrder(a.severity) - getSeverityOrder(b.severity))
         .map((item) => ({
             value: item.count,
-            name: severityLabel(item.severity),
-            itemStyle: { color: severityColor(item.severity) },
+            name: getSeverityLabel(item.severity),
+            itemStyle: { color: getSeverityColor(item.severity) },
         }));
 
     const vulnPieOptions = {
@@ -552,11 +535,11 @@ const Dashboard: React.FC = () => {
                                 renderItem={(vuln) => (
                                     <List.Item style={{ padding: '10px 0', borderBottom: '1px solid rgba(241, 245, 249, 0.5)' }}>
                                         <List.Item.Meta
-                                            avatar={<BugOutlined style={{ color: severityColor(vuln.Severity), fontSize: 18 }} />}
+                                            avatar={<BugOutlined style={{ color: getSeverityColor(vuln.Severity), fontSize: 18 }} />}
                                             title={
                                                 <Space wrap>
                                                     <Text style={{ fontWeight: 500 }}>{vuln.Plugin || vuln.Target}</Text>
-                                                    <Tag color={severityColor(vuln.Severity)}>{severityLabel(vuln.Severity)}</Tag>
+                                                    <Tag color={getSeverityColor(vuln.Severity)}>{getSeverityLabel(vuln.Severity)}</Tag>
                                                     <Text code style={{ fontSize: 11 }}>{vuln.Target}</Text>
                                                 </Space>
                                             }

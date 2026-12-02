@@ -18,31 +18,13 @@ import {
     updateProjectDataState,
 } from './projectDataState';
 import type { ProjectDataState } from './projectDataState';
-import { ASSET_KIND_LABELS, FINGERPRINT_SOURCE_FILTERS } from './taskResultTabs';
-import type { AssetKind } from './taskResultTabs';
+import { ASSET_KIND_LABELS, FINGERPRINT_SOURCE_FILTERS } from '../utils/taskResultTabs';
+import type { AssetKind } from '../utils/taskResultTabs';
+import { getSeverityColor, getSeverityTitle, SEVERITY_TITLE_OPTIONS } from '../constants/severity';
 import { canAccessRole, getCurrentUserRole } from '../utils/auth';
 import ProjectDataImportModal from '../components/ProjectDataImportModal';
 
 const { Title, Text } = Typography;
-
-const SEVERITY_OPTIONS = ['Critical', 'High', 'Medium', 'Low', 'Info'];
-
-function normalizeSeverity(s?: string): string {
-    const v = (s || '').trim().toLowerCase();
-    const found = SEVERITY_OPTIONS.find((x) => x.toLowerCase() === v);
-    return found || 'Unknown';
-}
-
-function severityColor(s: string): string {
-    switch (normalizeSeverity(s)) {
-        case 'Critical': return 'red';
-        case 'High': return 'volcano';
-        case 'Medium': return 'orange';
-        case 'Low': return 'gold';
-        case 'Info': return 'blue';
-        default: return 'default';
-    }
-}
 
 function formatTime(v?: string): string {
     if (!v) return '-';
@@ -169,7 +151,7 @@ export default function ProjectData() {
                         key: 'severity',
                         sorter: true,
                         sortOrder: state.sort === 'severity' ? (state.order === 'asc' ? 'ascend' : 'descend') : null,
-                        render: (v: string) => <Tag color={severityColor(v)}>{normalizeSeverity(v)}</Tag>,
+                        render: (v: string) => <Tag color={getSeverityColor(v)}>{getSeverityTitle(v)}</Tag>,
                     },
                     {
                         title: '状态',
@@ -243,7 +225,7 @@ export default function ProjectData() {
                     style={{ width: 130 }}
                     value={state.severity}
                     onChange={(v) => update({ severity: v })}
-                    options={SEVERITY_OPTIONS.map((s) => ({ value: s.toLowerCase(), label: s }))}
+                    options={SEVERITY_TITLE_OPTIONS.map((s) => ({ value: s.toLowerCase(), label: s }))}
                 />
             )}
             {state.tab === 'fingerprints' && (

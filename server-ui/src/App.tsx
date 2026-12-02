@@ -3,30 +3,21 @@ import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { ConfigProvider, App as AntApp } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import routes from './routes';
+import { GlobalAIProvider } from './contexts/GlobalAIContext';
+import { consoleTheme } from './constants/theme';
 
 const router = createBrowserRouter(routes);
 
-import { GlobalAIProvider } from './contexts/GlobalAIContext';
-
 const App: React.FC = () => {
-  return (
-    <ConfigProvider
-      locale={zhCN}
-      theme={{
-        token: {
-          colorPrimary: '#0ea5e9',
-          borderRadius: 8,
-          fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
-        },
-      }}
-    >
-      <GlobalAIProvider>
-        <AntApp>
-          <RouterProvider router={router} />
-        </AntApp>
-      </GlobalAIProvider>
-    </ConfigProvider>
-  );
+    return (
+        <ConfigProvider locale={zhCN} theme={consoleTheme}>
+            <GlobalAIProvider>
+                <AntApp>
+                    <RouterProvider router={router} />
+                </AntApp>
+            </GlobalAIProvider>
+        </ConfigProvider>
+    );
 };
 
 export default App;

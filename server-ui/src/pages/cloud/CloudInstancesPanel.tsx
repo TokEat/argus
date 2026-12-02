@@ -88,11 +88,11 @@ export const CloudInstancesPanel = ({ loading, instances, onReboot, onDelete }: 
         {
             title: '状态', dataIndex: 'status', key: 'status', width: 100,
             render: (status: string) => {
-                let color = 'default';
+                let color: 'default' | 'success' | 'processing' | 'error' = 'default';
                 if (status === 'Running') color = 'success';
                 else if (status === 'Provisioning' || status === 'WaitingReady') color = 'processing';
                 else if (status === 'Error') color = 'error';
-                return <Badge status={color as any} text={<Tag color={color === 'success' ? '#10b981' : color === 'processing' ? '#0ea5e9' : '#94a3b8'}>{status}</Tag>} />;
+                return <Badge status={color} text={<Tag color={color === 'success' ? '#10b981' : color === 'processing' ? '#0ea5e9' : '#94a3b8'}>{status}</Tag>} />;
             },
         },
         {

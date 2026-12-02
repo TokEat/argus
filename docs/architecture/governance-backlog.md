@@ -18,9 +18,9 @@
 | **Batch 7** | ✅ 已完成 | Server 数据与运行时健壮性：闭合 `deploy/db` 迁移版本链与 `VerifyDatabaseReady` 漏检、修复 `task_backoff` 随机数竞态、修复 `BatchWriter` Upsert 与孤儿租户回退、修正 `lockRetryableSubTask` 锁序、补齐 `scheduler` 内存队列 `deliveryID`/NACK 与 RabbitMQ 安全探测、统一节点租约回收重签 `CredentialBundle` | `cd server && go test -race` + 临时 PostgreSQL 容器 `db-verify` 通过 | `b01e8aa` |
 | **Batch 8** | ✅ 已完成 | Server 重复实现归一：合并 6 套 API/DB 幂等账本内核、收敛 4 套规则草稿/审批写路径与 `ArsenalEvent` 审计、建立单一 `YakshaURL` 注入修复内嵌 `/mcp`、统一在线调试会话服务、解耦 `api` 对 `cloud/aliyun` 具体类型的直接依赖 | 净减数百行重复样板，修复 `task_append` 并发重放 500 → 409 与 `retryTask` 错误码 | `6720565` |
 | **Batch 9** | ✅ 已完成 | Server 超大文件深模块拆解：`db/db.go`、`db/rule_catalog.go`、`grpc/server.go`、`cloud/aliyun/ecs.go` 及 `api/` 下剩余超标业务与测试文件 | Server 全部 Go 文件降至 800 行阈值内并移出 `.source-size-baseline`（Go 债务清零） | `907fb26` |
-| **Batch 10** | ✅ 已完成 | Frontend 核心通信与状态归一：修复 `connectWebSocket` 重连泄漏、修复 `normalizeTaskStatus` 脉冲失效、类型化 `request.ts` + 统一错误提取/上传/下载/SSE/路径编码、建立 `session.ts` 与项目同步模块、停止未授权 `GlobalAIProvider` 轮询、按领域拆分 `api.ts` 与 `typings.d.ts` | 37 测试集 222 单测 + `tsc -b && vite build` 全绿 | 已提交 |
-| **Batch 11** | 🔄 进行中 | Frontend 设计系统收敛与超大页面拆解：移除外网字体阻塞、统一 `constants/severity.ts`、休眠感知 `NetworkCanvas`、修复全部 Hook 告警并开启生产 `no-explicit-any`、启用路由 `React.lazy`、拆解全部剩余 11 个超 700 行前端文件并扩展 `AppSmoke` | 前端全部 `.ts/.tsx` 文件降至 700 行内（`.source-size-baseline` 清零），`npm run lint` 0 error / 0 warning | - |
-| **Batch 12** | ⏳ 待执行 | 架构防回归固化与全链路收官验证：`.source-size-baseline` 清零验证、跨模块架构依赖边界自动测试、独立子智能体全量只读复审、全套 CI 门禁与数据库验证闭环 | `.source-size-baseline` 0 例外，`make ci` + `db-verify` 全绿 | - |
+| **Batch 10** | ✅ 已完成 | Frontend 核心通信与状态归一：修复 `connectWebSocket` 重连泄漏、修复 `normalizeTaskStatus` 脉冲失效、类型化 `request.ts` + 统一错误提取/上传/下载/SSE/路径编码、建立 `session.ts` 与项目同步模块、停止未授权 `GlobalAIProvider` 轮询、按领域拆分 `api.ts` 与 `typings.d.ts` | 37 测试集 222 单测 + `tsc -b && vite build` 全绿 | `de5670e` |
+| **Batch 11** | ✅ 已完成 | Frontend 设计系统收敛与超大页面拆解：移除外网字体阻塞、统一 `constants/theme.ts` 与 `constants/severity.ts`、休眠感知 `NetworkCanvas`、修复全部 Hook 告警并开启生产 `no-explicit-any` + `exhaustive-deps` 错误门禁、启用路由 `React.lazy` 按需分包、拆解全部剩余 11 个超 700 行前端文件（`.source-size-baseline` 彻底清零）并扩展 `AppSmoke` | 全仓库 `.source-size-baseline` 0 例外，`npm run lint` 0 error / 0 warning，40 测试集全绿 + Vite 按需分包构建通过 | 已提交 |
+| **Batch 12** | 🔄 进行中 | 架构防回归固化与全链路收官验证：升级 `source-size-check` 零债务与单行长度护栏、新增跨模块架构依赖边界自动测试、独立子智能体全量只读复审、全套 CI 门禁与数据库验证闭环 | `.source-size-baseline` 0 例外，`make ci` + `db-verify` + `yaksha` 全绿 | - |
 
 ---
 
@@ -92,3 +92,11 @@
   4. **后台轮询与推送风暴治理**：在 `GlobalAIContext` 中阻止未登录态（`/login`）及无权限角色（`viewer`）的 30s 后台轮询；为 `Dashboard` WebSocket 消息刷新增加 500ms 尾随防抖，消除高频扫描消息触发的并发 HTTP 刷新风暴。
   5. **超大 API 与类型文件领域拆解**：将 `services/api.ts`（1511 行）拆解为 `services/api/{auth,projects,tasks,results,arsenal,ai,cloud,exp}.ts` 8 个领域模块并保留轻量 Barrel 兼容重导出；将 `services/typings.d.ts`（1682 行）拆分为 `typings.d.ts`、`task-typings.d.ts`、`result-typings.d.ts`、`arsenal-ai-typings.d.ts`、`cloud-typings.d.ts`（基线豁免由 13 降至 11）。
 - **验证**：`npm --prefix server-ui run lint`（0 error）、`npm --prefix server-ui run test -- --run`（37 测试集 222 用例全绿）、`npm --prefix server-ui run build`、`make source-size-check`、`make brand-check` 全部通过。
+
+### Batch 11 — Frontend 设计系统收敛、严格静态门禁与超大模块清零
+- **措施**：
+  1. **设计系统与样式令牌归一（`constants/theme.ts` / `constants/severity.ts` / `index.css`）**：移除 `index.css` 中阻塞离线/内网环境的 Google Fonts 外链 `@import` 以及导致弹窗小表格大面积空白的全局 `.ant-table-body { min-height: 550px; }`；新建单一权威 `consoleTheme`（移除 `BasicLayout` 中重复嵌套的 `<ConfigProvider>` 并以 `useRef` 替代 `window.isDraggingAI` 全局可变标志）与 `constants/severity.ts`（统一 `Dashboard`、`ProfilesView`、`TaskResults`、`ProjectData` 四套危害等级归一化与配色实现）。
+  2. **渲染性能与按需加载（`NetworkCanvas.tsx` / `routes.tsx`）**：为 `NetworkCanvas` 增加 `visibilitychange` 与 `prefers-reduced-motion: reduce` 监听，标签页后台休眠或无障碍减动效模式下自动停止 `requestAnimationFrame` 空转；将 `routes.tsx` 中 20 个业务页面全面迁移为 `React.lazy` + `<Suspense>` 按需分包加载，显著降低首屏主 Bundle 体积。
+  3. **前端模块边界清理与全部 11 个超大文件深模块拆解**：将跨层共享的 `taskResultTabs` 移入 `src/utils/taskResultTabs.ts`（消除 `src/components` 对 `src/pages` 的唯一反向依赖）；将 `PocConfig`、`ArsenalRuleDebugPanel`、`ExploitConfig`（消除 1,800+ 字符单行压缩 JSX 并提取 `useExpStudioWorkspace` 等深模块）、`AIConfig`、`GlobalAIChatDrawer`、`AssetDiscovery`、`TaskManagement`、`TaskResults` 及其超标测试集全部按职责拆解至 700 行阈值以内，同时修复 `TaskResults` 资产与指纹搜索框非受控 `defaultValue` 导致跨页签下钻/清空过滤不同步的缺陷，彻底清空 `.source-size-baseline`（41 → 0）。
+  4. **严格类型与 Hook 门禁（`eslint.config.js`）**：补齐 `cloud-typings.d.ts` 精确领域接口并消除生产源码中剩余全部显式 `any`；修复剩余全部 `react-hooks/exhaustive-deps` 依赖缺失告警；在 `eslint.config.js` 中正式将 `@typescript-eslint/no-explicit-any`（生产源码）与 `react-hooks/exhaustive-deps` 升级为 `error` 门禁，并扩展 `AppSmoke.test.tsx`。
+- **验证**：`npm --prefix server-ui run lint`（0 error / 0 warning）、`npm --prefix server-ui run test -- --run`（40 测试集全绿）、`npm --prefix server-ui run test:smoke`、`npm --prefix server-ui run build`、`make source-size-check`（0 baseline exceptions）、`make brand-check` 全部通过。

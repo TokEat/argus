@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { App, Button, Form, Input, Modal, Space, Table, Tag, Typography, Spin, Empty, Statistic, Tooltip, Select } from 'antd';
 import { ProCard } from '@ant-design/pro-components';
@@ -64,7 +64,7 @@ const ProjectManagement: React.FC = () => {
     const [memberKeys, setMemberKeys] = useState<string[]>([]);
     const [memberSaving, setMemberSaving] = useState(false);
 
-    const fetchProjects = async () => {
+    const fetchProjects = useCallback(async () => {
         setLoading(true);
         try {
             const result = await listProjects();
@@ -74,9 +74,9 @@ const ProjectManagement: React.FC = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
-    const fetchTenantUsers = async () => {
+    const fetchTenantUsers = useCallback(async () => {
         try {
             const users = await listUsers();
             const activeUsers = (users || []).filter((u) => u.status === 'active');
@@ -86,12 +86,12 @@ const ProjectManagement: React.FC = () => {
             console.error('Failed to fetch tenant users:', error);
             return [];
         }
-    };
+    }, []);
 
     useEffect(() => {
-        fetchProjects();
-        if (isAdmin) fetchTenantUsers();
-    }, []);
+        void fetchProjects();
+        if (isAdmin) void fetchTenantUsers();
+    }, [fetchProjects, fetchTenantUsers, isAdmin]);
 
     const handleCreate = async () => {
         if (!canCreateProjects) return;

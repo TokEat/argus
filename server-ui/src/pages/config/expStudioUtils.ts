@@ -55,3 +55,82 @@ export const packageFingerprint = (
     assets,
     test_cases: testCases.map(editableTestCase),
 });
+
+export function computeSuggestedNetworkTargets(
+    previewParameters: API.ExpCLIParam[],
+    params: Record<string, unknown>,
+    source: string,
+): string[] {
+    const parameterTargets = previewParameters.flatMap((field) => {
+        const value = Object.prototype.hasOwnProperty.call(params, field.name)
+            ? params[field.name]
+            : (field.has_default ? field.default : undefined);
+        const normalized = networkTargetFromCLIValue(field, value);
+        return normalized ? [normalized] : [];
+    });
+    const literalTargets = (source.match(LITERAL_NETWORK_TARGET_PATTERN) || []).flatMap((value) => {
+        const normalized = normalizeNetworkTarget(value);
+        return normalized ? [normalized] : [];
+    });
+    return Array.from(new Set([...parameterTargets, ...literalTargets]));
+}
+
+export function presentNetworkTargets(
+    previewParameters: API.ExpCLIParam[],
+    params: Record<string, unknown>,
+    networkTargets: string[],
+): string[] {
+    const hostPortNetworkTargets = new Set(
+        previewParameters.flatMap((field) => {
+            if (field.input_type !== 'host_port') return [];
+            const value = Object.prototype.hasOwnProperty.call(params, field.name)
+                ? params[field.name]
+                : (field.has_default ? field.default : undefined);
+            const normalized = networkTargetFromCLIValue(field, value);
+            return normalized ? [normalized] : [];
+        }),
+    );
+    return networkTargets.map((target) =>
+        hostPortNetworkTargets.has(target) && target.startsWith('tcp://')
+            ? target.slice('tcp://'.length)
+            : target,
+    );
+}
+
+export function buildLocalExpFixture(
+    expId: string,
+    revision: number,
+    params: Record<string, unknown>,
+    values: Record<string, unknown>,
+): API.ExpTestCase {
+    const fixture = values.protocol === 'http'
+        ? {
+            http: [{
+                method: String(values.http_method || 'GET'),
+                url: String(values.http_url || ''),
+                status_code: Number(values.http_status || 200),
+                body: String(values.http_body || ''),
+                response_headers: {},
+            }],
+        }
+        : values.protocol === 'tcp'
+            ? {
+                tcp: [{
+                    address: String(values.tcp_address || ''),
+                    success: values.tcp_success !== false,
+                    remote_address: String(values.tcp_address || ''),
+                    steps: [],
+                }],
+            }
+            : {};
+    return {
+        id: `draft-${Date.now()}`,
+        exp_id: expId,
+        revision,
+        name: String(values.name || ''),
+        params,
+        fixture,
+        expect: { status: String(values.expect_status || 'Succeeded') },
+        enabled: values.enabled !== false,
+    };
+}

@@ -105,8 +105,8 @@ const NodeManagement: React.FC = () => {
             const res = await cleanOfflineNodes();
             message.success(`成功清理 ${res.count} 个离线节点`);
             fetchNodes();
-        } catch (e: any) {
-            message.error(e || '清理失败');
+        } catch (err: unknown) {
+            message.error(typeof err === 'string' ? err : err instanceof Error ? err.message : '清理失败');
         }
     };
 
@@ -116,8 +116,8 @@ const NodeManagement: React.FC = () => {
             await deleteNode(agentId);
             message.success('删除成功');
             fetchNodes();
-        } catch (e: any) {
-            message.error(e || '删除失败');
+        } catch (err: unknown) {
+            message.error(typeof err === 'string' ? err : err instanceof Error ? err.message : '删除失败');
         }
     };
 
@@ -127,8 +127,8 @@ const NodeManagement: React.FC = () => {
             await revokeNodeToken(agentId);
             message.success('Agent session 已吊销');
             fetchNodes();
-        } catch (e: any) {
-            message.error(e || '吊销失败');
+        } catch (err: unknown) {
+            message.error(typeof err === 'string' ? err : err instanceof Error ? err.message : '吊销失败');
         }
     };
 

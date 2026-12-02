@@ -19,7 +19,7 @@ export const useCloudOSS = () => {
     const [localFiles, setLocalFiles] = useState<File[]>([]);
     const [localUploading, setLocalUploading] = useState(false);
     const [localUploadProgress, setLocalUploadProgress] = useState(0);
-    const [testResult, setTestResult] = useState<any>(null);
+    const [testResult, setTestResult] = useState<API.CloudOSSTestResult | null>(null);
     const [testModalOpen, setTestModalOpen] = useState(false);
     const [testLoading, setTestLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);

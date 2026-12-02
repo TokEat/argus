@@ -4,7 +4,7 @@ import { LinkOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { listCrawlSiteCandidates, listSensitiveFindings } from '../../services/api';
 import { getOptionalActiveProjectId } from '../../utils/session';
-import { DEFAULT_RESULT_PAGE_SIZE } from '../../pages/taskResultTabs';
+import { DEFAULT_RESULT_PAGE_SIZE } from '../../utils/taskResultTabs';
 import ResultTable from './ResultTable';
 
 const { Text } = Typography;

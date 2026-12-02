@@ -118,7 +118,7 @@ export async function testCloudAccount(id: string): Promise<API.MessageResponse>
     return request.post(cloudAccountPath(id, 'test'));
 }
 
-export async function testOSSConnection(id: string): Promise<API.MessageResponse> {
+export async function testOSSConnection(id: string): Promise<API.CloudOSSTestResult> {
     return request.post(cloudAccountPath(id, 'oss/test'));
 }
 
@@ -233,19 +233,7 @@ export async function checkCloudPermissions(accountId: string): Promise<API.Clou
     return request.get(cloudAccountPath(accountId, 'permissions'), { timeout: 60000 });
 }
 
-export async function queryCloudPrice(accountId: string, params?: { instance_type?: string; spot_strategy?: string; region?: string }): Promise<{
-    instance_type: string;
-    region: string;
-    spot_strategy: string;
-    instance_price: number;
-    spot_price: number;
-    spot_discount: number;
-    total_hourly: number;
-    currency: string;
-    price_unit: string;
-    status?: string;
-    message?: string;
-}> {
+export async function queryCloudPrice(accountId: string, params?: { instance_type?: string; spot_strategy?: string; region?: string }): Promise<API.CloudPriceQuote> {
     return request.get(cloudAccountPath(accountId, 'price'), { params });
 }
 

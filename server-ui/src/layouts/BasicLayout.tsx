@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Outlet, useNavigate, useLocation, Link } from 'react-router-dom';
-import { Layout, Menu, Avatar, Dropdown, Space, Typography, ConfigProvider, theme, message, Select } from 'antd';
+import { Layout, Menu, Avatar, Dropdown, Space, Typography, message, Select } from 'antd';
 import type { MenuProps } from 'antd';
 import Draggable from 'react-draggable';
 import {
@@ -48,6 +48,7 @@ const BasicLayout: React.FC = () => {
     const { visible, pageContext, copilotContext, editableTarget, openGlobalAI, closeGlobalAI, setPageContext, setIdentity } = useGlobalAI();
     const draggableRef = useRef<HTMLDivElement>(null);
     const dragPos = useRef({ x: 0, y: 0 });
+    const isDraggingAIRef = useRef(false);
     const [collapsed, setCollapsed] = useState(false);
     const [tenantId, setTenantId] = useState('default');
     const [role, setRole] = useState<UserRole>('viewer');
@@ -237,37 +238,7 @@ const BasicLayout: React.FC = () => {
     };
 
     return (
-        <ConfigProvider
-            theme={{
-                algorithm: theme.defaultAlgorithm,
-                token: {
-                    colorPrimary: '#0ea5e9',
-                    borderRadius: 8,
-                    colorBgContainer: '#ffffff',
-                    colorBgElevated: '#ffffff',
-                    colorBgLayout: '#f8fafc',
-                    colorBorder: '#e2e8f0',
-                    colorText: '#1e293b',
-                    colorTextSecondary: '#64748b',
-                    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
-                },
-                components: {
-                    Menu: {
-                        itemBg: 'transparent',
-                        itemSelectedBg: '#e0f2fe',
-                        itemSelectedColor: '#0284c7',
-                        itemHoverBg: '#f1f5f9',
-                        subMenuItemBg: 'transparent',
-                    },
-                    Button: {
-                        primaryShadow: '0 4px 14px 0 rgba(14, 165, 233, 0.25)',
-                    },
-                    Card: {
-                        boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.04), 0 1px 2px -1px rgba(0, 0, 0, 0.04)',
-                    },
-                },
-            }}
-        >
+        <>
             <style>{`
                 .argus-ai-fab-shell {
                     position: fixed;
@@ -590,18 +561,18 @@ const BasicLayout: React.FC = () => {
                     <Draggable nodeRef={draggableRef} bounds="parent" defaultPosition={{ x: 0, y: 0 }}
                         onStart={(_, data) => {
                             dragPos.current = { x: data.x, y: data.y };
-                            (window as any).isDraggingAI = false;
+                            isDraggingAIRef.current = false;
                         }}
                         onStop={(_, data) => {
                             const dx = Math.abs(data.x - dragPos.current.x);
                             const dy = Math.abs(data.y - dragPos.current.y);
                             if (dx > 3 || dy > 3) {
-                                (window as any).isDraggingAI = true;
+                                isDraggingAIRef.current = true;
                                 setTimeout(() => {
-                                    (window as any).isDraggingAI = false;
+                                    isDraggingAIRef.current = false;
                                 }, 100);
                             } else {
-                                (window as any).isDraggingAI = false;
+                                isDraggingAIRef.current = false;
                             }
                         }}
                     >
@@ -610,7 +581,7 @@ const BasicLayout: React.FC = () => {
                                 type="button"
                                 className="argus-ai-fab"
                                 onClick={() => {
-                                    if (!(window as any).isDraggingAI) {
+                                    if (!isDraggingAIRef.current) {
                                         openGlobalAI();
                                     }
                                 }}
@@ -626,7 +597,7 @@ const BasicLayout: React.FC = () => {
                     </Draggable>
                 </>
             )}
-        </ConfigProvider>
+        </>
     );
 };
 

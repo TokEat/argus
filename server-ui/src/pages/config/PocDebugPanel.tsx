@@ -9,7 +9,7 @@ const { Text } = Typography;
 interface PocDebugPanelProps {
     pocContent: string;
     visible: boolean;
-    onDiagnose?: (context: any) => void;
+    onDiagnose?: (context: Record<string, unknown>) => void;
 }
 
 const supportsDebug = (version?: string): boolean => {

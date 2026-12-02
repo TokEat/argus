@@ -174,25 +174,131 @@ declare namespace API {
     bucket?: string;
   }
 
+  interface CloudOSSTestResult extends MessageResponse {
+    connection?: boolean;
+    connection_err?: string;
+    bucket?: string;
+    endpoint?: string;
+    file_count?: number;
+    total_size?: number;
+    agent_ready?: boolean;
+    required_agent?: string;
+    files?: OSSFileInfo[];
+  }
+
+  interface CloudResourceItem {
+    id: string;
+    name?: string;
+    desc?: string;
+  }
+
+  interface CloudInstanceTypeOption {
+    id?: string;
+    instance_type?: string;
+    region?: string;
+    cpu: number;
+    memory_gb: number;
+    family?: string;
+    status?: string;
+    total_hourly?: number;
+    currency?: string;
+  }
+
+  interface CloudRegionOption {
+    region_id?: string;
+    value?: string;
+    local_name?: string;
+    endpoint?: string;
+  }
+
   interface CloudResourceDiscovery {
     region?: string;
-    images?: Array<Record<string, unknown>>;
-    security_groups?: Array<Record<string, unknown>>;
-    v_switches?: Array<Record<string, unknown>>;
-    instance_types?: Array<Record<string, unknown>>;
+    images?: CloudResourceItem[];
+    security_groups?: CloudResourceItem[];
+    v_switches?: CloudResourceItem[];
+    instance_types?: CloudInstanceTypeOption[];
+    recommendations?: CloudRecommendationItem[];
+    cheapest?: CloudRecommendationItem | null;
+    regions?: CloudRegionOption[];
+    warnings?: string[];
     [key: string]: unknown;
   }
 
+  interface CloudPriceQuote {
+    instance_type: string;
+    region: string;
+    spot_strategy: string;
+    instance_price: number;
+    spot_price: number;
+    spot_discount: number;
+    total_hourly: number;
+    currency: string;
+    price_unit: string;
+    status?: string;
+    message?: string;
+  }
+
   interface CloudOneClickSetupResult extends MessageResponse {
+    policy_created?: boolean;
+    warnings?: string[];
+    current_config?: {
+      region?: string;
+      instance_type?: string;
+      image_id?: string;
+      security_group?: string;
+      v_switch?: string;
+      oss_bucket?: string;
+      oss_endpoint?: string;
+    };
+    chosen?: {
+      instance_type?: string;
+      image_id?: string;
+      image_name?: string;
+      security_group?: string;
+      v_switch?: string;
+      oss_bucket?: string;
+      oss_endpoint?: string;
+    };
+    discovery?: {
+      instance_types?: number;
+      images?: number;
+      security_groups?: number;
+      v_switches?: number;
+    };
     steps?: Array<Record<string, unknown>>;
     policy_id?: string;
     [key: string]: unknown;
   }
 
-  interface CloudPermissionCheckResult extends MessageResponse {
-    data?: Record<string, unknown>;
+  interface CloudPermissionPolicyItem {
+    policy_name: string;
+    policy_type: string;
+    attach_source: string;
+    description?: string;
+    policy_document?: string;
+  }
+
+  interface CloudRequiredPermissionItem {
+    action_pattern: string;
+    category: string;
+    description?: string;
+    satisfied: boolean;
+  }
+
+  interface CloudPermissionCheckData {
+    can_one_click_setup?: boolean;
+    missing_permissions?: string[];
+    identity_type?: string;
+    user_name?: string;
+    account_id?: string;
+    identity_arn?: string;
+    policies?: CloudPermissionPolicyItem[];
+    required_permissions?: CloudRequiredPermissionItem[];
+  }
+
+  interface CloudPermissionCheckResult extends MessageResponse, CloudPermissionCheckData {
+    data?: CloudPermissionCheckData;
     all_passed?: boolean;
     items?: Array<Record<string, unknown>>;
-    [key: string]: unknown;
   }
 }

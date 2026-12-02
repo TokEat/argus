@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Space, Tag, Popconfirm, Input, Table, Empty, App, Tooltip, Badge, Statistic, Row, Col, Segmented, Alert } from 'antd';
 import { ProCard } from '@ant-design/pro-components';
 import {
@@ -81,7 +81,7 @@ const WorkflowConfig: React.FC = () => {
     const { message } = App.useApp();
     const canManageRules = canAccessRole('operator');
 
-    const fetchData = async () => {
+    const fetchData = useCallback(async () => {
         setLoading(true);
         try {
             const res = await getWorkflowDictPage({
@@ -101,11 +101,11 @@ const WorkflowConfig: React.FC = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [healthFilter, message, page, pageSize, ruleScope, searchKeyword]);
 
     useEffect(() => {
-        fetchData();
-    }, [page, pageSize, searchKeyword, healthFilter, ruleScope]);
+        void fetchData();
+    }, [fetchData]);
 
     const enriched: EnrichedWorkflow[] = useMemo(
         () =>
