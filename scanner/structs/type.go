@@ -405,6 +405,7 @@ type HostInfo struct {
 	CredentialAttempt   func()
 	Password            string
 	PasswordFile        string
+	DictDir             string
 	UserAppend          []string
 	PasswordAppend      []string
 	WriteResult         func(GoPocsResultType)

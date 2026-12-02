@@ -41,7 +41,7 @@ func RdpScan(info *structs.HostInfo) (tmperr error) {
 type rdpConnector func(string, string, string, string, int, int64) (bool, []structs.GoPocExchange, error)
 
 func rdpScanWithConnector(info *structs.HostInfo, connect rdpConnector) (tmperr error) {
-	userPasswdList := sortUserPassword(info, rdpUserPasswdDict, []string{})
+	userPasswdList := sortUserPassword(info, resolveDict(info, "rdp.txt"), []string{})
 	gologger.AuditTimeLogger("[Go] [RDP-Brute] start try %s:%v", info.Host, info.Ports)
 	defer gologger.AuditTimeLogger("[Go] [RDP-Brute] RdpScan return %s:%v", info.Host, info.Ports)
 

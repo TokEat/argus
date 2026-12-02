@@ -23,7 +23,7 @@ func TestToEngineOutputMessageKeepsGoPocShowMsg(t *testing.T) {
 		},
 	}
 
-	got := toEngineOutputMessage(src)
+	got := cloneOutputMessage(src)
 	if got.GoPoc.ShowMsg != src.GoPoc.ShowMsg {
 		t.Fatalf("show message lost during conversion: got %q want %q", got.GoPoc.ShowMsg, src.GoPoc.ShowMsg)
 	}
@@ -45,7 +45,7 @@ func TestToEngineOutputMessageKeepsCrawlAndSensitivePayload(t *testing.T) {
 		},
 	}
 
-	got := toEngineOutputMessage(src)
+	got := cloneOutputMessage(src)
 	if got.CrawlSite == nil || got.CrawlSite.URL != src.CrawlSite.URL || got.CrawlSite.Port != src.CrawlSite.Port {
 		t.Fatalf("crawl site payload lost during conversion: got %#v", got.CrawlSite)
 	}
@@ -64,9 +64,39 @@ func TestToEngineOutputMessageKeepsServiceIdentity(t *testing.T) {
 		Version:   "9.18",
 		Transport: "udp",
 	}
-	got := toEngineOutputMessage(src)
+	got := cloneOutputMessage(src)
 	if got.Product != src.Product || got.Version != src.Version || got.Transport != src.Transport || got.Protocol != src.Protocol {
 		t.Fatalf("service identity lost: %#v", got)
+	}
+}
+
+func TestClonePreservesCDNTagAndWorkflowRiskLevel(t *testing.T) {
+	src := ddout.OutputMessage{
+		Type:          "CDN-Domain",
+		Domain:        "edge.example.test",
+		AdditionalMsg: "AWS CloudFront",
+		Tag:           "cdn",
+		IPs:           []string{"203.0.113.10"},
+	}
+	got := cloneOutputMessage(src)
+	if got.Tag != "cdn" {
+		t.Fatalf("CDN tag lost during output message clone: got %q", got.Tag)
+	}
+	src.IPs[0] = "mutated"
+	if got.IPs[0] != "203.0.113.10" {
+		t.Fatalf("cloned IPs aliased source slice: %#v", got.IPs)
+	}
+
+	workflows := map[string]structs.WorkFlowEntity{
+		"Apache-Shiro": {
+			RootType:  true,
+			RiskLevel: "high",
+			PocsName:  []string{"shiro-key.yaml"},
+		},
+	}
+	clonedWorkflows := cloneWorkflowDB(workflows)
+	if clonedWorkflows["Apache-Shiro"].RiskLevel != "high" {
+		t.Fatalf("workflow RiskLevel lost during clone: %#v", clonedWorkflows["Apache-Shiro"])
 	}
 }
 

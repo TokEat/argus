@@ -26,7 +26,7 @@ func smbScanWithConnector(info *structs.HostInfo, connect smbConnector) (tmperr 
 	gologger.AuditTimeLogger("[Go] [SMB-Brute] start try %s:%v", info.Host, info.Ports)
 	defer gologger.AuditTimeLogger("[Go] [SMB-Brute] SmbScan return %s:%v", info.Host, info.Ports)
 
-	userPasswdList := sortUserPassword(info, smbUserPasswdDict, []string{})
+	userPasswdList := sortUserPassword(info, resolveDict(info, "smb.txt"), []string{})
 
 	for _, userPass := range userPasswdList {
 		gologger.AuditTimeLogger("[Go] [SMB-Brute] start try %s %v %v", info.Host, maskUsername(userPass.UserName), maskPassword(userPass.Password))

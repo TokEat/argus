@@ -9,7 +9,9 @@ import (
 	"github.com/TokEat/argus/scanner/structs"
 	"github.com/TokEat/argus/scanner/utils"
 	"github.com/TokEat/argus/shared/proto/go/scanpolicy"
+	"maps"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -343,6 +345,13 @@ func bindAgentContext(sc *ScanContext) (func(), error) {
 	return func() {}, nil
 }
 
+func resolveGoPocDictDir(cfg Config) string {
+	if strings.TrimSpace(cfg.FingerConfigFilePath) == "" {
+		return "config/dict"
+	}
+	return filepath.Join(filepath.Dir(cfg.FingerConfigFilePath), "dict")
+}
+
 func cloneDirDB(src map[string][]string) map[string][]string {
 	if src == nil {
 		return nil
@@ -354,182 +363,44 @@ func cloneDirDB(src map[string][]string) map[string][]string {
 	return dst
 }
 
-func toStructFingerDB(src []FingerPEntity) []structs.FingerPEntity {
-	if src == nil {
-		return nil
-	}
-	dst := make([]structs.FingerPEntity, 0, len(src))
-	for _, finger := range src {
-		rules := make([]structs.RuleData, 0, len(finger.Rule))
-		for _, rule := range finger.Rule {
-			rules = append(rules, structs.RuleData(rule))
-		}
-		dst = append(dst, structs.FingerPEntity{
-			ProductName:      finger.ProductName,
-			AllString:        finger.AllString,
-			Rule:             rules,
-			IsExposureDetect: finger.IsExposureDetect,
-		})
-	}
-	return dst
-}
-
-func toStructWorkflowDB(src map[string]WorkFlowEntity) map[string]structs.WorkFlowEntity {
-	if src == nil {
-		return nil
-	}
-	dst := make(map[string]structs.WorkFlowEntity, len(src))
-	for key, workflow := range src {
-		dst[key] = structs.WorkFlowEntity{
-			RootType:    workflow.RootType,
-			DirType:     workflow.DirType,
-			BaseType:    workflow.BaseType,
-			DirFallback: workflow.DirFallback,
-			PocsName:    append([]string(nil), workflow.PocsName...),
-		}
-	}
-	return dst
-}
-
-func toEngineFingerDB(src []structs.FingerPEntity) []FingerPEntity {
-	if src == nil {
-		return nil
-	}
-	dst := make([]FingerPEntity, 0, len(src))
-	for _, finger := range src {
-		rules := make([]RuleData, 0, len(finger.Rule))
-		for _, rule := range finger.Rule {
-			rules = append(rules, RuleData(rule))
-		}
-		dst = append(dst, FingerPEntity{
-			ProductName:      finger.ProductName,
-			AllString:        finger.AllString,
-			Rule:             rules,
-			IsExposureDetect: finger.IsExposureDetect,
-		})
-	}
-	return dst
-}
-
-func toEngineWorkflowDB(src map[string]structs.WorkFlowEntity) map[string]WorkFlowEntity {
-	if src == nil {
-		return nil
-	}
-	dst := make(map[string]WorkFlowEntity, len(src))
-	for key, workflow := range src {
-		dst[key] = WorkFlowEntity{
-			RootType:    workflow.RootType,
-			DirType:     workflow.DirType,
-			BaseType:    workflow.BaseType,
-			DirFallback: workflow.DirFallback,
-			PocsName:    append([]string(nil), workflow.PocsName...),
-		}
-	}
-	return dst
-}
-
-func toStructURLMap(src map[string]URLEntity) map[string]structs.URLEntity {
-	if src == nil {
-		return nil
-	}
-	dst := make(map[string]structs.URLEntity, len(src))
-	for rootURL, entity := range src {
-		webPaths := make(map[string]structs.UrlPathEntity, len(entity.WebPaths))
-		for path, pathEntity := range entity.WebPaths {
-			webPaths[path] = structs.UrlPathEntity(pathEntity)
-		}
-		dst[rootURL] = structs.URLEntity{
-			IP:       entity.IP,
-			Port:     entity.Port,
-			WebPaths: webPaths,
-			Cert:     entity.Cert,
-		}
-	}
-	return dst
-}
-
-func toEngineURLMap(src map[string]structs.URLEntity) map[string]URLEntity {
+func cloneURLMap(src map[string]structs.URLEntity) map[string]URLEntity {
 	if src == nil {
 		return nil
 	}
 	dst := make(map[string]URLEntity, len(src))
 	for rootURL, entity := range src {
-		webPaths := make(map[string]UrlPathEntity, len(entity.WebPaths))
-		for path, pathEntity := range entity.WebPaths {
-			webPaths[path] = UrlPathEntity(pathEntity)
-		}
-		dst[rootURL] = URLEntity{
-			IP:       entity.IP,
-			Port:     entity.Port,
-			WebPaths: webPaths,
-			Cert:     entity.Cert,
-		}
+		cloned := entity
+		cloned.WebPaths = maps.Clone(entity.WebPaths)
+		dst[rootURL] = cloned
 	}
 	return dst
 }
 
-func toStructGoPocResults(src []GoPocsResultType) []structs.GoPocsResultType {
-	if src == nil {
-		return nil
-	}
-	dst := make([]structs.GoPocsResultType, 0, len(src))
-	for _, result := range src {
-		cloned := structs.GoPocsResultType(result)
-		cloned.Exchanges = append([]structs.GoPocExchange(nil), result.Exchanges...)
-		dst = append(dst, cloned)
-	}
-	return dst
-}
-
-func toEngineGoPocResults(src []structs.GoPocsResultType) []GoPocsResultType {
+func cloneGoPocResults(src []structs.GoPocsResultType) []GoPocsResultType {
 	if src == nil {
 		return nil
 	}
 	dst := make([]GoPocsResultType, 0, len(src))
 	for _, result := range src {
-		cloned := GoPocsResultType(result)
+		cloned := result
 		cloned.Exchanges = append([]structs.GoPocExchange(nil), result.Exchanges...)
 		dst = append(dst, cloned)
 	}
 	return dst
 }
 
-func toEngineOutputMessage(msg ddout.OutputMessage) OutputMessage {
-	return OutputMessage{
-		Type:      msg.Type,
-		IP:        msg.IP,
-		IPs:       append([]string(nil), msg.IPs...),
-		Port:      msg.Port,
-		Protocol:  msg.Protocol,
-		Product:   msg.Product,
-		Version:   msg.Version,
-		Transport: msg.Transport,
-		Web: WebInfo{
-			Status:   msg.Web.Status,
-			Title:    msg.Web.Title,
-			Cert:     msg.Web.Cert,
-			Size:     msg.Web.Size,
-			Redirect: msg.Web.Redirect,
-		},
-		Finger: append([]string(nil), msg.Finger...),
-		Domain: msg.Domain,
-		GoPoc: GoPocsResultType{
-			PocName:     msg.GoPoc.PocName,
-			Security:    msg.GoPoc.Security,
-			Description: msg.GoPoc.Description,
-			Target:      msg.GoPoc.Target,
-			InfoLeft:    msg.GoPoc.InfoLeft,
-			InfoRight:   msg.GoPoc.InfoRight,
-			ShowMsg:     msg.GoPoc.ShowMsg,
-			Exchanges:   append([]structs.GoPocExchange(nil), msg.GoPoc.Exchanges...),
-		},
-		URI:           msg.URI,
-		City:          msg.City,
-		AdditionalMsg: msg.AdditionalMsg,
-		Show:          msg.Show,
-		Nuclei:        msg.Nuclei,
-		Source:        msg.Source,
-		CrawlSite:     msg.CrawlSite,
-		SensitiveInfo: msg.SensitiveInfo,
+func cloneOutputMessage(msg ddout.OutputMessage) OutputMessage {
+	cloned := msg
+	cloned.IPs = append([]string(nil), msg.IPs...)
+	cloned.Finger = append([]string(nil), msg.Finger...)
+	cloned.GoPoc.Exchanges = append([]structs.GoPocExchange(nil), msg.GoPoc.Exchanges...)
+	if msg.CrawlSite != nil {
+		site := *msg.CrawlSite
+		cloned.CrawlSite = &site
 	}
+	if msg.SensitiveInfo != nil {
+		info := *msg.SensitiveInfo
+		cloned.SensitiveInfo = &info
+	}
+	return cloned
 }

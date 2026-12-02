@@ -63,8 +63,8 @@ func DmScan(info *structs.HostInfo) (tmperr error) {
 			userPassList = append(userPassList, struct{ User, Pass string }{user, pass})
 		}
 	}
-	// ===== 4. 来源：内置字典 dm.txt（格式：user:pass）=====
-	lines := strings.Split(strings.ReplaceAll(dmUserPassDict, "\r\n", "\n"), "\n")
+	// ===== 4. 来源：字典 dm.txt（格式：user:pass）=====
+	lines := strings.Split(strings.ReplaceAll(resolveDict(info, "dm.txt"), "\r\n", "\n"), "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {

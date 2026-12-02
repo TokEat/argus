@@ -478,7 +478,7 @@ func (p *Pipeline) Run(ctx *ScanContext) error {
 		emitPhase(ctx, "gopoc_telnet_cve", "failed", "GoPoc execution failed")
 		emitPhase(ctx, PhaseGoPoc, "failed", "GoPoc execution failed")
 		if ctx != nil {
-			ctx.GoPocsResults = toEngineGoPocResults(goPocResults)
+			ctx.GoPocsResults = cloneGoPocResults(goPocResults)
 		}
 		return fmt.Errorf("run Telnet GoPoc dispatcher: %w", telnetErr)
 	}
@@ -486,7 +486,7 @@ func (p *Pipeline) Run(ctx *ScanContext) error {
 
 	emitPhase(ctx, "gopoc_dispatch", "start", fmt.Sprintf("%d services", len(ipPortMap)))
 	creds := gopocs.DispatchCreds{
-		Password: cfg.Password, PasswordFile: cfg.PasswordFile,
+		Password: cfg.Password, PasswordFile: cfg.PasswordFile, DictDir: resolveGoPocDictDir(cfg),
 		UserAppend: cfg.UserAppend, PasswordAppend: cfg.PasswordAppend, NoBrute: cfg.NoBrute,
 		CredentialPairLimit: cfg.CredentialPairLimit,
 		Modules:             cfg.GoPocModules,
@@ -503,7 +503,7 @@ func (p *Pipeline) Run(ctx *ScanContext) error {
 		emitPhase(ctx, "gopoc_dispatch", "failed", "GoPoc execution failed")
 		emitPhase(ctx, PhaseGoPoc, "failed", "GoPoc execution failed")
 		if ctx != nil {
-			ctx.GoPocsResults = toEngineGoPocResults(goPocResults)
+			ctx.GoPocsResults = cloneGoPocResults(goPocResults)
 		}
 		return fmt.Errorf("run GoPoc dispatcher: %w", dispatchErr)
 	}
@@ -514,7 +514,7 @@ func (p *Pipeline) Run(ctx *ScanContext) error {
 	}
 
 	if ctx != nil {
-		ctx.GoPocsResults = toEngineGoPocResults(goPocResults)
+		ctx.GoPocsResults = cloneGoPocResults(goPocResults)
 	}
 
 	return nil
@@ -945,7 +945,7 @@ func currentSubdomainConfig(ctx *ScanContext, emit func(structs.OutputMessage)) 
 }
 
 func dispatchPipelineOutput(ctx *ScanContext, msg structs.OutputMessage) {
-	converted := toEngineOutputMessage(msg)
+	converted := cloneOutputMessage(msg)
 	if ctx != nil && ctx.OutputObserver != nil {
 		ctx.OutputObserver(converted)
 	}

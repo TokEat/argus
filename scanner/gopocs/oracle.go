@@ -17,7 +17,7 @@ var oracleUserPasswdDict string
 func OracleScan(info *structs.HostInfo) (tmperr error) {
 	starttime := time.Now().Unix()
 
-	userPasswdList := sortUserPassword(info, oracleUserPasswdDict, []string{"oracle"})
+	userPasswdList := sortUserPassword(info, resolveDict(info, "oracle.txt"), []string{"oracle"})
 
 	for _, userPass := range userPasswdList {
 		flag, err := OracleConn(info, userPass.UserName, userPass.Password)

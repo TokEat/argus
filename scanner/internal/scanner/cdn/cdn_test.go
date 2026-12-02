@@ -1,6 +1,7 @@
 package cdn
 
 import (
+	"errors"
 	"net"
 	"testing"
 )
@@ -115,5 +116,49 @@ func TestCheckCDNsSplitsDomainsAndMapsNonCDNIPs(t *testing.T) {
 	}
 	if _, exists := mapping["203.0.113.30"]; exists {
 		t.Fatal("CDN 域名不得建立 IP→域名映射")
+	}
+}
+
+func TestLookupCNAMEFailsOverAcrossDNSServers(t *testing.T) {
+	prev := lookupCNAMEWithServer
+	t.Cleanup(func() { lookupCNAMEWithServer = prev })
+
+	var tried []string
+	lookupCNAMEWithServer = func(domain, server string) ([]string, error) {
+		tried = append(tried, server)
+		if len(tried) < 3 {
+			return nil, errors.New("dns timeout")
+		}
+		return []string{"edge.w.kunlunle.com."}, nil
+	}
+
+	cnames, err := LookupCNAME("app.example.test")
+	if err != nil {
+		t.Fatalf("expected failover success, got err: %v", err)
+	}
+	if len(tried) != 3 {
+		t.Fatalf("expected 3 DNS attempts, got %d (%v)", len(tried), tried)
+	}
+	if len(cnames) != 1 || cnames[0] != "edge.w.kunlunle.com." {
+		t.Fatalf("unexpected cnames: %v", cnames)
+	}
+}
+
+func TestCheckCDNMatchesKunlunAndTrailingDotVendorDomains(t *testing.T) {
+	withFakeDNS(t,
+		map[string][]net.IP{
+			"kunlun.example.test": {ipv4("203.0.113.40")},
+			"kx.example.test":     {ipv4("203.0.113.41")},
+		},
+		map[string][]string{
+			"kunlun.example.test": {"app.w.kunlunle.com"},
+			"kx.example.test":     {"asset-1a.kxcdn.com"},
+		},
+	)
+	if isCDN, name, _ := CheckCDN("kunlun.example.test"); !isCDN || name != "阿里云 CDN" {
+		t.Fatalf("expected Aliyun Kunlun CNAME to match, got isCDN=%v name=%q", isCDN, name)
+	}
+	if isCDN, name, _ := CheckCDN("kx.example.test"); !isCDN || name != "KeyCDN" {
+		t.Fatalf("expected KeyCDN CNAME without trailing dot to match, got isCDN=%v name=%q", isCDN, name)
 	}
 }

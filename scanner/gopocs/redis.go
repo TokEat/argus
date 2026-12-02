@@ -44,7 +44,7 @@ func RedisScan(info *structs.HostInfo) (tmperr error) {
 			_, p := splitUserPass(v)
 			upList = append(upList, p)
 		}
-		for _, v := range strings.Split(strings.ReplaceAll(redisUserPasswdDict, "\r\n", "\n"), "\n") {
+		for _, v := range strings.Split(strings.ReplaceAll(resolveDict(info, "redis.txt"), "\r\n", "\n"), "\n") {
 			upList = append(upList, v)
 		}
 		for _, pair := range info.UserPassPairs {

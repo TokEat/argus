@@ -69,6 +69,7 @@ func TelnetScan(info *structs.HostInfo) (tmperr error) {
 	authTimeout := authTimeoutFor(info.Host, info.Ports)
 
 	var upList []string
+	telnetDict := resolveDict(info, "telnet.txt")
 	if info.Password != "" {
 		upList = append(upList, info.Password)
 	} else if info.PasswordFile != "" {
@@ -84,7 +85,7 @@ func TelnetScan(info *structs.HostInfo) (tmperr error) {
 		}
 	} else {
 		upList = info.UserPass
-		for _, v := range strings.Split(strings.ReplaceAll(telnetUserPasswdDict, "\r\n", "\n"), "\n") {
+		for _, v := range strings.Split(strings.ReplaceAll(telnetDict, "\r\n", "\n"), "\n") {
 			upList = append(upList, v)
 		}
 	}
@@ -157,7 +158,7 @@ func TelnetScan(info *structs.HostInfo) (tmperr error) {
 				return err
 			}
 
-			if time.Now().Unix()-starttime > (int64(len(strings.Split(telnetUserPasswdDict, "\n"))) * 6) {
+			if time.Now().Unix()-starttime > (int64(len(strings.Split(telnetDict, "\n"))) * 6) {
 				return err
 			}
 		}

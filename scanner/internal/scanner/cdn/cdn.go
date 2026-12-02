@@ -45,19 +45,21 @@ func LookupCNAMEWithServer(domain, domainServer string) ([]string, error) {
 func LookupCNAME(domain string) ([]string, error) {
 	var lastErr error
 	for _, domainServer := range domainServers {
-		CNAMES, err := LookupCNAMEWithServer(domain, domainServer)
+		cnames, err := lookupCNAMEWithServer(domain, domainServer)
 		if err != nil {
 			lastErr = err
+			continue
 		}
-		return CNAMES, nil
+		return cnames, nil
 	}
 	return nil, lastErr
 }
 
-// lookupIP / lookupCNAME 以变量注入，便于单元测试替换 DNS 行为。
+// lookupIP / lookupCNAME / lookupCNAMEWithServer 以变量注入，便于单元测试替换 DNS 行为。
 var (
-	lookupIP    = net.LookupIP
-	lookupCNAME = LookupCNAME
+	lookupIP              = net.LookupIP
+	lookupCNAME           = LookupCNAME
+	lookupCNAMEWithServer = LookupCNAMEWithServer
 )
 
 func CheckCDN(domain string) (bool, string, []net.IP) {
@@ -92,11 +94,19 @@ func CheckCDN(domain string) (bool, string, []net.IP) {
 // matchKnownCDNCNAME 判断 CNAME 链是否命中已知 CDN 体系关键字，
 // 命中时返回展示名。关键字来自 domainItems 清单与 cdn/waf 子串。
 func matchKnownCDNCNAME(cnames []string) (string, bool) {
-	for _, cname := range cnames {
+	for _, rawCNAME := range cnames {
+		cname := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(rawCNAME)), ".")
+		if cname == "" {
+			continue
+		}
 		for _, item := range domainItems {
-			if strings.Contains(cname, item.Domain) {
+			needle := strings.TrimSuffix(strings.ToLower(item.Domain), ".")
+			if needle != "" && strings.Contains(cname, needle) {
 				return item.Name, true
 			}
+		}
+		if hasKunlunComSegment(cname) {
+			return "阿里云 CDN", true
 		}
 		if strings.Contains(cname, "cdn") {
 			return "CNAME关键字:cdn", true
@@ -106,6 +116,16 @@ func matchKnownCDNCNAME(cnames []string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func hasKunlunComSegment(cname string) bool {
+	labels := strings.Split(cname, ".")
+	for i := 0; i+1 < len(labels); i++ {
+		if strings.HasPrefix(labels[i], "kunlun") && labels[i+1] == "com" {
+			return true
+		}
+	}
+	return false
 }
 
 func CheckCDNs(domains []string, threads int, ipDomainMap map[string][]string, ipDomainMapLock *sync.Mutex, emit func(ddout.OutputMessage)) (rCDNDomains []string, normalDomains []string, rIPs []string) {
@@ -227,31 +247,21 @@ func emitOutput(emit func(ddout.OutputMessage), msg ddout.OutputMessage) {
 }
 
 func addIPDomainMapping(ipDomainMap map[string][]string, ipDomainMapLock *sync.Mutex, ip string, domain string) {
-	if ip == "" || domain == "" {
+	if ip == "" || domain == "" || ipDomainMap == nil {
 		return
 	}
 
-	targetMap := ipDomainMap
-	targetLock := ipDomainMapLock
-	if targetMap == nil {
-		targetMap = structs.GlobalIPDomainMap
-		targetLock = &structs.GlobalIPDomainMapLock
-	}
-	if targetMap == nil {
-		return
+	if ipDomainMapLock != nil {
+		ipDomainMapLock.Lock()
+		defer ipDomainMapLock.Unlock()
 	}
 
-	if targetLock != nil {
-		targetLock.Lock()
-		defer targetLock.Unlock()
-	}
-
-	for _, existing := range targetMap[ip] {
+	for _, existing := range ipDomainMap[ip] {
 		if existing == domain {
 			return
 		}
 	}
-	targetMap[ip] = append(targetMap[ip], domain)
+	ipDomainMap[ip] = append(ipDomainMap[ip], domain)
 }
 
 type DomainItem struct {
@@ -388,7 +398,6 @@ var domainItems = []DomainItem{
 	{"alicdn.com", "阿里云 CDN", "https://www.aliyun.com/product/cdn"},
 	{"aligaofang.com", "阿里云盾高防", "https://www.aliyun.com/product/ddos"},
 	{"yundunddos.com", "阿里云盾高防", "https://www.aliyun.com/product/ddos"},
-	{"kunlun(.*).com", "阿里云 CDN", "https://www.aliyun.com/product/cdn"},
 	{"cdngslb.com", "阿里云 CDN", "https://www.aliyun.com/product/cdn"},
 	{"yunjiasu-cdn.net", "百度云加速", "https://su.baidu.com"},
 	{"momentcdn.com", "魔门云 CDN", "https://www.cachemoment.com"},

@@ -195,7 +195,7 @@ func runRiskValidationPhase(ctx *ScanContext, cfg *Config, enableLocalReports bo
 			dispatchPipelineOutput(ctx, message)
 		})
 		if ctx != nil {
-			ctx.GoPocsResults = toEngineGoPocResults(goResults)
+			ctx.GoPocsResults = cloneGoPocResults(goResults)
 		}
 		if dispatchErr != nil {
 			emitPhase(ctx, PhaseGoPoc, "failed", "scoped GoPoc vulnerability checks failed")

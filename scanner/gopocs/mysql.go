@@ -17,7 +17,7 @@ var mysqlUserPasswdDict string
 func MysqlScan(info *structs.HostInfo) (tmperr error) {
 	starttime := time.Now().Unix()
 
-	userPasswdList := sortUserPassword(info, mysqlUserPasswdDict, []string{"mysql"})
+	userPasswdList := sortUserPassword(info, resolveDict(info, "mysql.txt"), []string{"mysql"})
 
 	for _, userPass := range userPasswdList {
 		flag, err := MysqlConn(info, userPass.UserName, userPass.Password)

@@ -28,7 +28,7 @@ func FtpScan(info *structs.HostInfo) (tmperr error) {
 		}
 	}
 
-	userPasswdList := sortUserPassword(info, ftpUserPasswdDict, []string{"ftp"})
+	userPasswdList := sortUserPassword(info, resolveDict(info, "ftp.txt"), []string{"ftp"})
 
 	// 暴力破解
 	for _, userPass := range userPasswdList {

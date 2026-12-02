@@ -17,7 +17,7 @@ var mssqlUserPasswdDict string
 func MssqlScan(info *structs.HostInfo) (tmperr error) {
 	starttime := time.Now().Unix()
 
-	userPasswdList := sortUserPassword(info, mssqlUserPasswdDict, []string{"mssql", "sqlserver"})
+	userPasswdList := sortUserPassword(info, resolveDict(info, "mssql.txt"), []string{"mssql", "sqlserver"})
 
 	for _, userPass := range userPasswdList {
 		flag, err := MssqlConn(info, userPass.UserName, userPass.Password)

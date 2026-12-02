@@ -23,7 +23,7 @@ func TestDispatchPipelineOutputMirrorsBeforeAgentHook(t *testing.T) {
 		},
 	}
 	dispatchPipelineOutput(ctx, want)
-	converted := toEngineOutputMessage(want)
+	converted := cloneOutputMessage(want)
 	if !reflect.DeepEqual(observed, converted) || !reflect.DeepEqual(hooked, converted) {
 		t.Fatalf("observer = %#v, hook = %#v, want %#v", observed, hooked, converted)
 	}

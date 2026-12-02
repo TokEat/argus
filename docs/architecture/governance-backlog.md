@@ -10,10 +10,10 @@
 | 批次 | 状态 | 治理主题 | 核心指标 / 验收门禁 | Commit |
 | :--- | :---: | :--- | :--- | :---: |
 | **Batch 1** | ✅ 已完成 | 修复 `.gitignore` 未锚定规则导致的仓库构建/测试基线断裂与 macOS 端口扫描测试阻塞 | 全模块 Go 测试、内嵌 Nuclei 预算测试、前端构建与静态检查 100% 恢复通过 | `13e463b` |
-| **Batch 2** | 🔄 进行中 | 建立单一权威架构地图（`architecture-map.md`）、ADR 与待确认清单（`adr.md`）、治理任务池（`governance-backlog.md`） | 文档索引闭环，`brand-check` 通过 | - |
-| **Batch 3** | ⏳ 待执行 | 工程门禁强化：升级 `source-size-check` 双向棘轮 + 单行长度检测、清理过期基线、修复 `ci.yml` 自动触发与 `Makefile` 双跑测试、修复测试目录残留 | `tools/source-size-check` 单测 + `make source-size-check` 零过期/虚高项 | - |
-| **Batch 4** | ⏳ 待执行 | Scanner 降熵与并发安全：删除 `runtime_legacy.go` 有损类型拷贝（修复 `Tag`/`RiskLevel` 丢失）、消除 `icmp.go` 与 `gopocs` 全局竞态、修复 `cdn.LookupCNAME` 断路、统一配置默认值与强类型 YAML 加载、清理死代码与薄转发层 | `go test -race ./scanner/...` 全绿，新增回归单测覆盖 | - |
-| **Batch 5** | ⏳ 待执行 | Scanner / 共享契约 / 工具链深模块拆解：`scanplan/contract.go` (+ `targetutil` IPv6 修复)、`arsenal-sync` 与 `materialize` 统一、`report/session.go` (`SanitizeCredentialEvidence` 下沉)、`ddout.go`、`web/probe.go`、`engine/pipeline.go`、`agent/worker.go` | Scanner、Shared、Tools 全部文件降至 800 行阈值内并移出 `.source-size-baseline` | - |
+| **Batch 2** | ✅ 已完成 | 建立单一权威架构地图（`architecture-map.md`）、ADR 与待确认清单（`adr.md`）、治理任务池（`governance-backlog.md`） | 文档索引闭环，`brand-check` 通过 | `b5c9f2b` |
+| **Batch 3** | ✅ 已完成 | 工程门禁强化：升级 `source-size-check` 双向棘轮、清理过期基线、修复 `ci.yml` 自动触发与 `Makefile` 双跑测试、修复构建脚本临时产物残留 | `tools/source-size-check` 单测 + `make source-size-check` 零过期/虚高项 | `2f0c017` |
+| **Batch 4** | ✅ 已完成 | Scanner 降熵与并发安全：删除 `runtime_legacy.go` 有损类型拷贝（修复 `Tag`/`RiskLevel` 丢失）、消除 `icmp.go` 与 `gopocs` 全局竞态、修复 `cdn.LookupCNAME` 断路、强类型化 CLI YAML 加载、清理死代码与薄转发层 | `go test -race ./scanner/... ./tools/...` 全绿，新增回归单测覆盖 | 已提交 |
+| **Batch 5** | 🔄 进行中 | Scanner / 共享契约 / 工具链深模块拆解：`scanplan/contract.go` (+ `targetutil` IPv6 修复)、`arsenal-sync` 与 `materialize` 统一、`report/session.go`、`ddout.go`、`web/probe.go`、`engine/pipeline.go`、`agent/worker.go` | Scanner、Shared、Tools 全部文件降至 800 行阈值内并移出 `.source-size-baseline` | - |
 | **Batch 6** | ⏳ 待执行 | Server 权限、租户隔离与审计加固：Copilot 工具项目级授权隔离 + `AIToolInvocation` 审计落库、`TenantMiddleware` 拦截封禁 MCP Token、`dispatch`/`sentinel` 租户隔离、缺省角色 fail-closed、RBAC 确定性匹配与路由完整性契约测试 | `cd server && go test -race ./internal/api/... ./internal/dispatch/... ./internal/sentinel/...` | - |
 | **Batch 7** | ⏳ 待执行 | Server 数据与运行时健壮性：闭合 `deploy/db` 迁移版本链与 `VerifyDatabaseReady` 漏检、修复 `task_backoff` 随机数竞态、修复 `BatchWriter` Upsert 与孤儿租户回退、修正 `lockRetryableSubTask` 锁序、补齐 `scheduler` 内存队列 `deliveryID`/NACK 与 RabbitMQ 安全探测、统一节点租约回收重签 `CredentialBundle` | `cd server && go test -race ./...` + 临时容器 `db-verify` | - |
 | **Batch 8** | ⏳ 待执行 | Server 重复实现归一：合并 6 套 API/DB 幂等账本内核、收敛 4 套规则草稿/审批写路径与 `ArsenalEvent` 审计、建立单一 `ServerConfig` 修复内嵌 `/mcp` `YakshaURL`、统一在线调试会话服务、解耦 `cloud_handler` 阿里云具体类型 | 净删数百行重复样板，修复 `task_append` 并发重放 500 → 409 | - |
@@ -30,3 +30,15 @@
 - **根因**：仓库公开副本初始化时，`.gitignore` 中未锚定根目录的 `config/`、`*.html` 以及缺少 `active-fingerprints` 放行规则，导致 `scanner/internal/config`、`scanner/lib/nuclei/pkg/catalog/config`、`scanner/common/config/active-fingerprints/shiro-detect.yaml` 与 `server-ui/index.html` 缺失；同时 `portscan/tcp_test.go` 在非 Linux 平台对未绑定的 `127.0.0.2+` 发起真实 TCP 探测触发 6.5 分钟超时。
 - **措施**：锚定 `.gitignore` 根级运行期产物路径，补齐缺失模块/模板/入口文件，同步 `server/internal/db/seed.go` 内置 Shiro 探针哈希白名单，并在非 Linux 测试环境下对合成 `127.x` 地址快速返回 `ECONNREFUSED`（保留 `127.0.0.1` 真实 Socket 探测）。
 - **验证**：`go test ./...`、内嵌 Nuclei `TestRequestBudget`、`server`/`mcp`/`yaksha` 全量测试、`server-ui` 生产构建、`source-size-check` 与 `brand-check` 全部通过。
+
+### Batch 2 & Batch 3 — 架构地图、决策记录与双向门禁棘轮（`b5c9f2b` / `2f0c017`）
+- **措施**：沉淀 `architecture-map.md`、`adr.md`（含 ADR-001..006 与待确认项 PC-001..005）、`governance-backlog.md`；将 `tools/source-size-check` 升级为双向棘轮（禁止文件缺失、达标未删或虚高上限），清理 `.source-size-baseline` 5 条过期记录并收紧全部 41 条基线至精确行数；为 `.github/workflows/ci.yml` 补充 `push`/`pull_request` 自动触发；重构 `Makefile` `coverage` 目标避免 `make ci` 重复运行全套 Go 测试，并清理 `deploy/build-bundle.sh` 临时产物。
+
+### Batch 4 — Scanner 降熵、并发竞态治理与死代码清理
+- **措施**：
+  1. 删除 `scanner/internal/engine/runtime_legacy.go` 中 4 个无调用方的 `toStruct*` 与重复的 `toEngineFingerDB`/`toEngineWorkflowDB`，复用 `knowledge_cache.go` 权威克隆函数并以全字段浅拷贝+切片/指针深拷贝实现 `cloneOutputMessage`（修复 `OutputMessage.Tag="cdn"` 与 `WorkFlowEntity.RiskLevel` 在转换中静默丢失的缺陷）。
+  2. 将 `scanner/common/icmp.go` 迁移重构为 `scanner/internal/scanner/discovery/icmp.go` 实例隔离的 `icmpProber`（消除全局 `AliveHosts`/`ExistHosts`/`livewg` 并发写竞态、`endflag` 数据竞态、CPU 忙等循环与 `/bin/bash -c` 命令拼接），删除 `scanner/common/icmp.go`。
+  3. 合并 `scanner/utils/cdn` 至 `scanner/internal/scanner/cdn`，删除 14 行纯转发层 `check.go`；修复 `LookupCNAME` 首个 DNS 失败即提前返回的断路缺陷、修复阿里云 `kunlun*.com` 与尾部点域名匹配、移除对 `structs.GlobalIPDomainMap` 的隐式回退。
+  4. 建立 `scanner/gopocs/dictionaries.go` 只读内嵌基线与按 `HostInfo.DictDir` 解析机制（补齐 `dm.txt`、`kingbase.txt`、`vnc.txt`、`machineKeys.txt` 外部覆盖能力），消除 `initDic` 与 `loadMachineKeys` 对包级字符串的并发写竞态。
+  5. 将 `scanner/common/flag.go` 中易 panic 的 `map[string]interface{}` 强转重构为强类型 YAML 解析并保留 `RiskLevel`；删除已确认无调用方的 `scanner/embed`、`tools/convert_arsenal.go`、`tools/import_dict.go`、`DeleteReportWithNoResult`、`ExtractResponse`、`PortTOP100`、`common.Flag()`、`gopoc.Dispatch`/`DispatchMachine`。
+- **验证**：`go test -race ./scanner/... ./tools/...`、`make source-size-check`、`make brand-check` 全部通过。
