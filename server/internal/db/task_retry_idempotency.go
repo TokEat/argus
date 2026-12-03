@@ -1,13 +1,9 @@
 package db
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -63,7 +59,7 @@ func FindTaskRetryIdempotencyTx(tx *gorm.DB, tenantID, projectID, rootTaskID, op
 	if err := validateTaskRetryIdempotencyScope(tenantID, projectID, rootTaskID, operatorID, operation, idempotencyKey); err != nil {
 		return record, false, err
 	}
-	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, operatorID, operation, taskRetryIdempotencyHash(idempotencyKey)).First(&record).Error
+	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, operatorID, operation, SHA256Hex(idempotencyKey)).First(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return TaskRetryIdempotency{}, false, nil
 	}
@@ -85,7 +81,7 @@ func LookupTaskRetryIdempotencyTx(tx *gorm.DB, tenantID, projectID, rootTaskID, 
 	if err != nil || !found {
 		return result, err
 	}
-	if !constantTimeEqualTaskRetry(record.IdempotencyKeyHash, taskRetryIdempotencyHash(idempotencyKey)) || !constantTimeEqualTaskRetry(record.RequestHash, requestHash) {
+	if !ConstantTimeEqual(record.IdempotencyKeyHash, SHA256Hex(idempotencyKey)) || !ConstantTimeEqual(record.RequestHash, requestHash) {
 		return result, ErrTaskRetryIdempotencyConflict
 	}
 	return TaskRetryIdempotencyRecordResult{Record: record, Replayed: true}, nil
@@ -102,7 +98,7 @@ func RecordTaskRetryIdempotencyTx(tx *gorm.DB, draft TaskRetryIdempotencyDraft) 
 	attemptIDs, _ := json.Marshal(draft.AttemptIDs)
 	candidate := TaskRetryIdempotency{
 		SchemaVersion: TaskRetryIdempotencySchemaVersion, TenantID: draft.TenantID, ProjectID: draft.ProjectID, RootTaskID: draft.RootTaskID,
-		OperatorID: draft.OperatorID, Operation: draft.Operation, IdempotencyKeyHash: taskRetryIdempotencyHash(draft.IdempotencyKey), RequestHash: draft.RequestHash,
+		OperatorID: draft.OperatorID, Operation: draft.Operation, IdempotencyKeyHash: SHA256Hex(draft.IdempotencyKey), RequestHash: draft.RequestHash,
 		BeforeStatus: draft.BeforeStatus, AfterStatus: draft.AfterStatus, AttemptIDs: string(attemptIDs), CompletedSkipped: draft.CompletedSkipped,
 		PausedSkipped: draft.PausedSkipped, CreatedAt: time.Now().UTC(),
 	}
@@ -133,19 +129,17 @@ func validateTaskRetryIdempotencyLookup(tenantID, projectID, rootTaskID, operato
 	if err := validateTaskRetryIdempotencyScope(tenantID, projectID, rootTaskID, operatorID, operation, idempotencyKey); err != nil {
 		return err
 	}
-	if !validTaskRetryIdempotencyHash(requestHash) {
+	if !ValidSHA256Hex(requestHash) {
 		return errors.New("invalid task retry idempotency request hash")
 	}
 	return nil
 }
 
 func validateTaskRetryIdempotencyScope(tenantID, projectID, rootTaskID, operatorID, operation, idempotencyKey string) error {
-	for _, value := range []string{tenantID, projectID, rootTaskID, operatorID, operation} {
-		if strings.TrimSpace(value) == "" || strings.TrimSpace(value) != value || len(value) > 1024 {
-			return errors.New("task retry idempotency scope fields are required")
-		}
+	if err := ValidateNonBlankBoundedStrings(1024, errors.New("task retry idempotency scope fields are required"), tenantID, projectID, rootTaskID, operatorID, operation); err != nil {
+		return err
 	}
-	if len(operation) > 64 || !validTaskRetryIdempotencyKey(idempotencyKey) {
+	if len(operation) > 64 || !ValidIdempotencyKey(idempotencyKey) {
 		return errors.New("invalid task retry idempotency key or operation")
 	}
 	return nil
@@ -155,10 +149,8 @@ func validateTaskRetryIdempotencyDraft(d TaskRetryIdempotencyDraft) error {
 	if err := validateTaskRetryIdempotencyLookup(d.TenantID, d.ProjectID, d.RootTaskID, d.OperatorID, d.Operation, d.IdempotencyKey, d.RequestHash); err != nil {
 		return err
 	}
-	for _, value := range []string{d.BeforeStatus, d.AfterStatus} {
-		if strings.TrimSpace(value) == "" || strings.TrimSpace(value) != value || len(value) > 64 {
-			return errors.New("task retry idempotency statuses are required")
-		}
+	if err := ValidateNonBlankBoundedStrings(64, errors.New("task retry idempotency statuses are required"), d.BeforeStatus, d.AfterStatus); err != nil {
+		return err
 	}
 	if d.CompletedSkipped < 0 || d.PausedSkipped < 0 {
 		return errors.New("invalid task retry idempotency counts")
@@ -166,44 +158,5 @@ func validateTaskRetryIdempotencyDraft(d TaskRetryIdempotencyDraft) error {
 	if len(d.AttemptIDs) == 0 {
 		return errors.New("task retry idempotency requires at least one attempt")
 	}
-	seen := make(map[string]struct{}, len(d.AttemptIDs))
-	for _, id := range d.AttemptIDs {
-		if strings.TrimSpace(id) == "" || strings.TrimSpace(id) != id || len(id) > 1024 {
-			return errors.New("invalid task retry attempt id")
-		}
-		if _, ok := seen[id]; ok {
-			return errors.New("duplicate task retry attempt id")
-		}
-		seen[id] = struct{}{}
-	}
-	return nil
-}
-
-func validTaskRetryIdempotencyKey(key string) bool {
-	if len(key) < 1 || len(key) > 128 {
-		return false
-	}
-	for _, r := range key {
-		if r < 0x21 || r > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-func validTaskRetryIdempotencyHash(value string) bool {
-	if len(value) != 64 || strings.ToLower(value) != value {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
-}
-
-func taskRetryIdempotencyHash(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
-
-func constantTimeEqualTaskRetry(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+	return ValidateUniqueBoundedIDs(1024, errors.New("invalid task retry attempt id"), errors.New("duplicate task retry attempt id"), d.AttemptIDs)
 }

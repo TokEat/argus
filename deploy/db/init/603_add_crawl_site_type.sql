@@ -6,3 +6,7 @@ ALTER TABLE crawl_site_candidates
     ADD COLUMN IF NOT EXISTS site_type TEXT NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS idx_crawlsite_sitetype ON crawl_site_candidates (site_type);
+
+INSERT INTO public.schema_migrations (version, name, checksum, applied_at)
+VALUES ('603', 'add_crawl_site_type', 'psql-managed', now())
+ON CONFLICT (version) DO NOTHING;

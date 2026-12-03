@@ -67,7 +67,7 @@ const PocInlineEditor: React.FC<PocInlineEditorProps> = ({
         }
     } : {});
 
-    const handleDiagnose = (contextData: any) => {
+    const handleDiagnose = (contextData: Record<string, unknown>) => {
         setDebugVisible(false);
         openGlobalAI({
             module: 'poc_inline',
@@ -108,7 +108,7 @@ const PocInlineEditor: React.FC<PocInlineEditorProps> = ({
                 setLoading(false);
             }
         })();
-    }, [open, fileName]);
+    }, [open, fileName, initialContent, isNew, message, suggestedFileName]);
 
     const handleSave = async () => {
         const finalName = (editingFileName || '').trim();

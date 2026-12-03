@@ -10,6 +10,8 @@ func canonicalArsenalType(raw string) string {
 		return "workflow"
 	case "dir", "dirprobe":
 		return "dir"
+	case "active_fingerprint", "activefingerprint", "active-fingerprint":
+		return "active_fingerprint"
 	case "poc":
 		return "poc"
 	case "poc_asset", "pocasset":

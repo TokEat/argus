@@ -117,7 +117,7 @@ func runCredentialValidationPhase(ctx *ScanContext, cfg *Config) error {
 	results, dispatchErr := dispatchCredentialTargets(targets, cfg.CredentialBundle, limit, cfg.GoPocThreads, cfg.ValidationRateLimit, func(message structs.OutputMessage) {
 		dispatchPipelineOutput(ctx, message)
 	})
-	ctx.GoPocsResults = toEngineGoPocResults(results)
+	ctx.GoPocsResults = cloneGoPocResults(results)
 	if dispatchErr != nil {
 		emitPhase(ctx, PhaseCredentialValidation, "failed", "credential validation failed")
 		return dispatchErr

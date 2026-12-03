@@ -6,3 +6,7 @@
 
 ALTER TABLE assets
     ADD COLUMN IF NOT EXISTS source VARCHAR(512) NOT NULL DEFAULT '';
+
+INSERT INTO public.schema_migrations (version, name, checksum, applied_at)
+VALUES ('590', 'add_asset_lineage_source', 'psql-managed', now())
+ON CONFLICT (version) DO NOTHING;

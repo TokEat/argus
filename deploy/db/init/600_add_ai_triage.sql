@@ -32,3 +32,7 @@ CREATE TABLE IF NOT EXISTS ai_finding_reviews (
 CREATE INDEX IF NOT EXISTS idx_ai_finding_reviews_vuln ON ai_finding_reviews (vulnerability_id);
 CREATE INDEX IF NOT EXISTS idx_ai_finding_reviews_evidence ON ai_finding_reviews (evidence_hash);
 CREATE INDEX IF NOT EXISTS idx_ai_finding_reviews_verdict ON ai_finding_reviews (verdict);
+
+INSERT INTO public.schema_migrations (version, name, checksum, applied_at)
+VALUES ('600', 'add_ai_triage', 'psql-managed', now())
+ON CONFLICT (version) DO NOTHING;

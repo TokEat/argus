@@ -1,13 +1,9 @@
 package db
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -66,7 +62,7 @@ func RecordTaskCreationIdempotencyTx(tx *gorm.DB, draft TaskCreationIdempotencyD
 	attemptIDs, _ := json.Marshal(draft.AttemptIDs)
 	candidate := TaskCreationIdempotency{
 		SchemaVersion: TaskCreationIdempotencySchemaVersion, TenantID: draft.TenantID, ProjectID: draft.ProjectID,
-		OperatorID: draft.OperatorID, Operation: draft.Operation, IdempotencyKeyHash: taskCreationIdempotencyHash(draft.IdempotencyKey),
+		OperatorID: draft.OperatorID, Operation: draft.Operation, IdempotencyKeyHash: SHA256Hex(draft.IdempotencyKey),
 		RequestHash: draft.RequestHash, RootTaskID: draft.RootTaskID, AttemptIDs: string(attemptIDs),
 		ProjectScopeAdded: draft.ProjectScopeAdded, ProjectSeedsAdded: draft.ProjectSeedsAdded, CreatedAt: time.Now().UTC(),
 	}
@@ -85,7 +81,7 @@ func RecordTaskCreationIdempotencyTx(tx *gorm.DB, draft TaskCreationIdempotencyD
 	// attempt. Retried HTTP requests may regenerate them before reaching this
 	// helper, so the immutable result must be selected by the request binding,
 	// not compared to a new candidate result.
-	if !constantTimeEqual(existing.RequestHash, candidate.RequestHash) {
+	if !ConstantTimeEqual(existing.RequestHash, candidate.RequestHash) {
 		return result, ErrTaskCreationIdempotencyConflict
 	}
 	return TaskCreationIdempotencyRecordResult{Record: existing, Replayed: true}, nil
@@ -105,55 +101,14 @@ func RecordTaskCreationIdempotency(store *gorm.DB, draft TaskCreationIdempotency
 }
 
 func validateTaskCreationIdempotencyDraft(d TaskCreationIdempotencyDraft) error {
-	for _, value := range []string{d.TenantID, d.ProjectID, d.OperatorID, d.Operation, d.RootTaskID} {
-		if strings.TrimSpace(value) == "" || strings.TrimSpace(value) != value || len(value) > 1024 {
-			return errors.New("task creation idempotency scope and binding fields are required")
-		}
+	if err := ValidateNonBlankBoundedStrings(1024, errors.New("task creation idempotency scope and binding fields are required"), d.TenantID, d.ProjectID, d.OperatorID, d.Operation, d.RootTaskID); err != nil {
+		return err
 	}
-	if len(d.Operation) > 64 || !validTaskCreationIdempotencyKey(d.IdempotencyKey) || !validTaskCreationIdempotencyHash(d.RequestHash) {
+	if len(d.Operation) > 64 || !ValidIdempotencyKey(d.IdempotencyKey) || !ValidSHA256Hex(d.RequestHash) {
 		return errors.New("invalid task creation idempotency hashes or operation")
 	}
 	if d.ProjectScopeAdded < 0 || d.ProjectSeedsAdded < 0 {
 		return errors.New("invalid task creation idempotency result counts")
 	}
-	seen := make(map[string]struct{}, len(d.AttemptIDs))
-	for _, id := range d.AttemptIDs {
-		if strings.TrimSpace(id) == "" || strings.TrimSpace(id) != id || len(id) > 1024 {
-			return errors.New("invalid task creation attempt id")
-		}
-		if _, ok := seen[id]; ok {
-			return errors.New("duplicate task creation attempt id")
-		}
-		seen[id] = struct{}{}
-	}
-	return nil
-}
-
-func validTaskCreationIdempotencyKey(key string) bool {
-	if len(key) < 1 || len(key) > 128 {
-		return false
-	}
-	for _, r := range key {
-		if r < 0x21 || r > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-func validTaskCreationIdempotencyHash(value string) bool {
-	if len(value) != 64 || strings.ToLower(value) != value {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
-}
-
-func taskCreationIdempotencyHash(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
-
-func constantTimeEqual(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+	return ValidateUniqueBoundedIDs(1024, errors.New("invalid task creation attempt id"), errors.New("duplicate task creation attempt id"), d.AttemptIDs)
 }

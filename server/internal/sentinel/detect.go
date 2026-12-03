@@ -116,13 +116,26 @@ func insertEventIfNew(store *gorm.DB, ev db.EgressBanEvent, suppressWindow time.
 	return store.Create(&ev).Error
 }
 
+var (
+	sentinelActiveAttemptStatuses = []string{"Running", "RUNNING", "Dispatching", "DISPATCHING", "Pending", "PENDING"}
+	sentinelFailedAttemptStatuses = []string{"Failed", "FAILED", "Timeout", "TIMEOUT"}
+)
+
+func normalizeSentinelTenantID(tenantID string) string {
+	tid := strings.TrimSpace(tenantID)
+	if tid == "" {
+		return "default"
+	}
+	return tid
+}
+
 // detectHomogeneity groups recent vulnerabilities of actively-scanning tasks
-// by (host, response-body hash). One dominant body across many distinct ports
-// means the target answers everything with the same page.
+// by (tenant, host, response-body hash). One dominant body across many distinct
+// ports means the target answers everything with the same page.
 func detectHomogeneity(ctx context.Context, store *gorm.DB, opts DetectorOptions) error {
 	var rootIDs []string
 	if err := store.Model(&db.SubTask{}).
-		Where("status IN ? AND updated_at > ?", []string{"Running", "Dispatching", "Pending"}, time.Now().Add(-opts.Lookback)).
+		Where("status IN ? AND updated_at > ?", sentinelActiveAttemptStatuses, time.Now().Add(-opts.Lookback)).
 		Distinct().
 		Pluck("root_task_id", &rootIDs).Error; err != nil {
 		return err
@@ -132,6 +145,7 @@ func detectHomogeneity(ctx context.Context, store *gorm.DB, opts DetectorOptions
 	}
 
 	type row struct {
+		TenantID   string
 		Target     string
 		Plugin     string
 		Response   string
@@ -140,7 +154,7 @@ func detectHomogeneity(ctx context.Context, store *gorm.DB, opts DetectorOptions
 	}
 	var rows []row
 	if err := store.Model(&db.Vulnerability{}).
-		Select("target", "plugin", "response", "root_task_id", "project_id").
+		Select("tenant_id", "target", "plugin", "response", "root_task_id", "project_id").
 		Where("root_task_id IN ? AND created_at > ?", rootIDs, time.Now().Add(-opts.Lookback)).
 		Find(&rows).Error; err != nil {
 		return err
@@ -150,6 +164,7 @@ func detectHomogeneity(ctx context.Context, store *gorm.DB, opts DetectorOptions
 	}
 
 	type agg struct {
+		tenant   string
 		host     string
 		hash     string
 		ports    map[string]struct{}
@@ -165,11 +180,12 @@ func detectHomogeneity(ctx context.Context, store *gorm.DB, opts DetectorOptions
 		if host == "" || port == "" {
 			continue
 		}
+		tenant := normalizeSentinelTenantID(r.TenantID)
 		hash := bodyHash(r.Response)
-		key := host + "|" + hash
+		key := tenant + "|" + host + "|" + hash
 		g, ok := groups[key]
 		if !ok {
-			g = &agg{host: host, hash: hash, ports: map[string]struct{}{}, targets: map[string]struct{}{}, plugins: map[string]struct{}{}, snippet: firstRunes(r.Response, 160), rootTask: r.RootTaskID, project: r.ProjectID}
+			g = &agg{tenant: tenant, host: host, hash: hash, ports: map[string]struct{}{}, targets: map[string]struct{}{}, plugins: map[string]struct{}{}, snippet: firstRunes(r.Response, 160), rootTask: r.RootTaskID, project: r.ProjectID}
 			groups[key] = g
 		}
 		g.ports[port] = struct{}{}
@@ -188,7 +204,7 @@ func detectHomogeneity(ctx context.Context, store *gorm.DB, opts DetectorOptions
 			continue
 		}
 		ev := db.EgressBanEvent{
-			TenantID:   "default",
+			TenantID:   g.tenant,
 			RootTaskID: g.rootTask,
 			ProjectID:  g.project,
 			Target:     g.host,
@@ -206,7 +222,7 @@ func detectHomogeneity(ctx context.Context, store *gorm.DB, opts DetectorOptions
 		if err := insertEventIfNew(store, ev, opts.Lookback); err != nil {
 			return err
 		}
-		log.Printf("[Sentinel] homogeneity signal: host=%s ports=%d hits=%d hash=%s", g.host, len(g.ports), len(g.targets), g.hash[:8])
+		log.Printf("[Sentinel] homogeneity signal: tenant=%s host=%s ports=%d hits=%d hash=%s", g.tenant, g.host, len(g.ports), len(g.targets), g.hash[:8])
 	}
 	return nil
 }
@@ -216,20 +232,22 @@ func detectHomogeneity(ctx context.Context, store *gorm.DB, opts DetectorOptions
 func detectSuccessDrop(ctx context.Context, store *gorm.DB, opts DetectorOptions) error {
 	cutoff := time.Now().Add(-opts.SuccessWindow)
 	type stat struct {
+		TenantID   string
 		RootTaskID string
 		Finished   int64
 		Failed     int64
 	}
 	var stats []stat
 	if err := store.Model(&db.SubTask{}).
-		Select("root_task_id, COUNT(*) AS finished, SUM(CASE WHEN status IN ('Failed','Timeout') THEN 1 ELSE 0 END) AS failed").
+		Select("tenant_id, root_task_id, COUNT(*) AS finished, SUM(CASE WHEN UPPER(status) IN ('FAILED','TIMEOUT') THEN 1 ELSE 0 END) AS failed").
 		Where("finished_at IS NOT NULL AND finished_at > ?", cutoff).
-		Group("root_task_id").
-		Having("COUNT(*) >= ? AND CAST(SUM(CASE WHEN status IN ('Failed','Timeout') THEN 1 ELSE 0 END) AS FLOAT) / COUNT(*) >= ?", opts.MinFinished, opts.FailRatio).
+		Group("tenant_id, root_task_id").
+		Having("COUNT(*) >= ? AND CAST(SUM(CASE WHEN UPPER(status) IN ('FAILED','TIMEOUT') THEN 1 ELSE 0 END) AS FLOAT) / COUNT(*) >= ?", opts.MinFinished, opts.FailRatio).
 		Scan(&stats).Error; err != nil {
 		return err
 	}
 	for _, s := range stats {
+		tenantID := normalizeSentinelTenantID(s.TenantID)
 		ratio := 0.0
 		if s.Finished > 0 {
 			ratio = float64(s.Failed) / float64(s.Finished)
@@ -239,9 +257,15 @@ func detectSuccessDrop(ctx context.Context, store *gorm.DB, opts DetectorOptions
 			AgentID string
 			N       int64
 		}
-		if err := store.Model(&db.SubTask{}).
+		tenantQuery := store.Model(&db.SubTask{}).
 			Select("agent_id", "COUNT(*) AS n").
-			Where("root_task_id = ? AND finished_at > ? AND status IN ? AND agent_id <> ''", s.RootTaskID, cutoff, []string{"Failed", "Timeout"}).
+			Where("root_task_id = ? AND finished_at > ? AND status IN ? AND agent_id <> ''", s.RootTaskID, cutoff, sentinelFailedAttemptStatuses)
+		if tenantID == "default" {
+			tenantQuery = tenantQuery.Where("(tenant_id = ? OR tenant_id = '' OR tenant_id IS NULL)", "default")
+		} else {
+			tenantQuery = tenantQuery.Where("tenant_id = ?", tenantID)
+		}
+		if err := tenantQuery.
 			Group("agent_id").
 			Order("n DESC").
 			Limit(1).
@@ -253,7 +277,7 @@ func detectSuccessDrop(ctx context.Context, store *gorm.DB, opts DetectorOptions
 			agentID = agentRows[0].AgentID
 		}
 		ev := db.EgressBanEvent{
-			TenantID:   "default",
+			TenantID:   tenantID,
 			RootTaskID: s.RootTaskID,
 			AgentID:    agentID,
 			SignalType: SignalSuccessDrop,
@@ -268,7 +292,7 @@ func detectSuccessDrop(ctx context.Context, store *gorm.DB, opts DetectorOptions
 		if err := insertEventIfNew(store, ev, opts.SuccessWindow); err != nil {
 			return err
 		}
-		log.Printf("[Sentinel] success_drop signal: root=%s finished=%d failed=%d agent=%s", s.RootTaskID, s.Finished, s.Failed, agentID)
+		log.Printf("[Sentinel] success_drop signal: tenant=%s root=%s finished=%d failed=%d agent=%s", tenantID, s.RootTaskID, s.Finished, s.Failed, agentID)
 	}
 	return nil
 }

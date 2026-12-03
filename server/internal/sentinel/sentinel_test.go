@@ -604,3 +604,50 @@ func TestLoadEnabledAndAutoExecuteDefaults(t *testing.T) {
 		t.Fatal("sentinel enabled should honor config=false")
 	}
 }
+
+func TestDetectSuccessDropPreservesTenantAndUppercaseStatusesAndPickCleanAgentIsolatesTenant(t *testing.T) {
+	store := sentinelTestDB(t)
+	now := time.Now()
+	if err := store.Create(&db.RootTask{ID: "root-tenant-x", TenantID: "tenant-x", ProjectID: "px", Status: "RUNNING"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, st := range []string{"FAILED", "FAILED", "FAILED", "TIMEOUT", "DONE"} {
+		if err := store.Create(&db.SubTask{
+			ID: fmt.Sprintf("tx-sub-%d", i), TenantID: "tenant-x", ProjectID: "px", RootTaskID: "root-tenant-x",
+			Status: st, AgentID: "agent-banned-x", ChunkTargets: `["198.51.100.8"]`, MaxRetry: 3, FinishedAt: &now,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := detectSuccessDrop(context.Background(), store, DetectorOptions{}.withDefaults()); err != nil {
+		t.Fatalf("detectSuccessDrop: %v", err)
+	}
+	var ev db.EgressBanEvent
+	if err := store.Where("root_task_id = ?", "root-tenant-x").First(&ev).Error; err != nil {
+		t.Fatalf("expected success_drop event for uppercase statuses: %v", err)
+	}
+	if ev.TenantID != "tenant-x" || ev.AgentID != "agent-banned-x" {
+		t.Fatalf("expected tenant-x event attributed to agent-banned-x, got %+v", ev)
+	}
+
+	// Foreign tenant alive node must never be picked for tenant-x rescan.
+	if err := store.Create(&db.Node{AgentID: "agent-other-tenant", TenantID: "tenant-y", Status: "Alive"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ex := &Executor{DB: store}
+	if _, err := ex.pickCleanAgent(&ev); err == nil {
+		t.Fatal("expected pickCleanAgent to reject foreign-tenant node")
+	}
+	if err := store.Create(&db.Node{AgentID: "agent-clean-x", TenantID: "tenant-x", Status: "Alive"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	gotAgent, err := ex.pickCleanAgent(&ev)
+	if err != nil || gotAgent != "agent-clean-x" {
+		t.Fatalf("pickCleanAgent = %q, %v; want agent-clean-x", gotAgent, err)
+	}
+	ev.Host = "198.51.100.8"
+	foundSub, err := ex.findRescanSubTask(&ev)
+	if err != nil || foundSub.TenantID != "tenant-x" {
+		t.Fatalf("findRescanSubTask with DONE/FAILED uppercase statuses = %+v, %v", foundSub, err)
+	}
+}

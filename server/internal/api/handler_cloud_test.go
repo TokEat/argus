@@ -692,18 +692,20 @@ func TestOneClickSetupFailsWhenRequiredAgentArtifactIsUnavailable(t *testing.T) 
 	}
 }
 
-func TestUploadAgentToOSSFailsWhenRequiredArtifactMissing(t *testing.T) {
-	ensureCloudHandlerTestFactories()
-	fakeUploader = &fakeOSSUploader{
-		uploadResults: []cloud.OSSUploadResult{
-			{
-				Filename:  "argus-agent-linux-arm64",
-				ObjectKey: "argus/agent/argus-agent-linux-arm64",
-				Success:   true,
-			},
-		},
+// chdirWithReleaseDir isolates OSS upload tests in a temp cwd that contains
+// the ./release directory the handler requires; the fake uploader supplies
+// the upload results, so the directory content is irrelevant.
+func chdirWithReleaseDir(t *testing.T) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("release", 0o755); err != nil {
+		t.Fatalf("create release dir: %v", err)
 	}
+}
 
+// seedOSSUploadAccount stores a fake-review cloud account with OSS configured.
+func seedOSSUploadAccount(t *testing.T, id string) db.CloudAccount {
+	t.Helper()
 	store := setupCloudHandlerTestDB(t)
 	akID, err := cloud.EncryptSecret("ak")
 	if err != nil {
@@ -714,19 +716,30 @@ func TestUploadAgentToOSSFailsWhenRequiredArtifactMissing(t *testing.T) {
 		t.Fatalf("encrypt sk: %v", err)
 	}
 	account := db.CloudAccount{
-		ID:              "ca-upload",
-		TenantID:        "default",
-		Name:            "fake",
-		Provider:        "fake-review",
-		AccessKeyID:     akID,
-		AccessKeySecret: akSecret,
-		Region:          "cn-test",
-		OSSBucket:       "bucket",
-		OSSEndpoint:     "endpoint",
+		ID: id, TenantID: "default", Name: "fake", Provider: "fake-review",
+		AccessKeyID: akID, AccessKeySecret: akSecret, Region: "cn-test",
+		OSSBucket: "bucket", OSSEndpoint: "endpoint",
 	}
 	if err := store.Create(&account).Error; err != nil {
 		t.Fatalf("seed account: %v", err)
 	}
+	return account
+}
+
+func TestUploadAgentToOSSFailsWhenRequiredArtifactMissing(t *testing.T) {
+	ensureCloudHandlerTestFactories()
+	chdirWithReleaseDir(t)
+	fakeUploader = &fakeOSSUploader{
+		uploadResults: []cloud.OSSUploadResult{
+			{
+				Filename:  "argus-agent-linux-arm64",
+				ObjectKey: "argus/agent/argus-agent-linux-arm64",
+				Success:   true,
+			},
+		},
+	}
+
+	account := seedOSSUploadAccount(t, "ca-upload")
 
 	ctx, recorder := newTenantContext(http.MethodPost, "/cloud/accounts/"+account.ID+"/oss/upload")
 	ctx.Params = gin.Params{{Key: "id", Value: account.ID}}
@@ -742,6 +755,7 @@ func TestUploadAgentToOSSFailsWhenRequiredArtifactMissing(t *testing.T) {
 
 func TestUploadAgentToOSSSucceedsWhenRequiredArtifactUploadedWithNonCriticalFailure(t *testing.T) {
 	ensureCloudHandlerTestFactories()
+	chdirWithReleaseDir(t)
 	fakeUploader = &fakeOSSUploader{
 		uploadResults: []cloud.OSSUploadResult{
 			{
@@ -758,29 +772,7 @@ func TestUploadAgentToOSSSucceedsWhenRequiredArtifactUploadedWithNonCriticalFail
 		},
 	}
 
-	store := setupCloudHandlerTestDB(t)
-	akID, err := cloud.EncryptSecret("ak")
-	if err != nil {
-		t.Fatalf("encrypt ak: %v", err)
-	}
-	akSecret, err := cloud.EncryptSecret("sk")
-	if err != nil {
-		t.Fatalf("encrypt sk: %v", err)
-	}
-	account := db.CloudAccount{
-		ID:              "ca-upload-partial",
-		TenantID:        "default",
-		Name:            "fake",
-		Provider:        "fake-review",
-		AccessKeyID:     akID,
-		AccessKeySecret: akSecret,
-		Region:          "cn-test",
-		OSSBucket:       "bucket",
-		OSSEndpoint:     "endpoint",
-	}
-	if err := store.Create(&account).Error; err != nil {
-		t.Fatalf("seed account: %v", err)
-	}
+	account := seedOSSUploadAccount(t, "ca-upload-partial")
 
 	ctx, recorder := newTenantContext(http.MethodPost, "/cloud/accounts/"+account.ID+"/oss/upload")
 	ctx.Params = gin.Params{{Key: "id", Value: account.ID}}

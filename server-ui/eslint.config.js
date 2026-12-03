@@ -24,15 +24,26 @@ export default defineConfig([
     },
     rules: {
       'no-empty': 'off',
-      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-unused-vars': ['error', {
         argsIgnorePattern: '^_',
         varsIgnorePattern: '^_',
         caughtErrors: 'none',
       }],
+      'react-hooks/exhaustive-deps': 'error',
       'react-refresh/only-export-components': 'off',
       'react-hooks/preserve-manual-memoization': 'off',
       'react-hooks/set-state-in-effect': 'off',
+    },
+  },
+  {
+    files: [
+      'src/**/*.test.{ts,tsx}',
+      'src/smoke/**/*.{ts,tsx}',
+      'src/test/**/*.{ts,tsx}',
+    ],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
     },
   },
 ])

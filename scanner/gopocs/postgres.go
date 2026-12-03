@@ -20,7 +20,7 @@ func PostgresScan(info *structs.HostInfo) (tmperr error) {
 	starttime := time.Now().Unix()
 	defer gologger.AuditTimeLogger("[Go] [PostgreSQL] PostgresScan return! %s:%v", info.Host, info.Ports)
 
-	userPasswdList := sortUserPassword(info, postgreSQLUserPasswdDict, []string{"Postgres"})
+	userPasswdList := sortUserPassword(info, resolveDict(info, "postgresql.txt"), []string{"Postgres"})
 
 	for _, userPass := range userPasswdList {
 		flag, err := PostgresConn(info, userPass.UserName, userPass.Password)

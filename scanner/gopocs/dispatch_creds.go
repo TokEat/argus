@@ -10,6 +10,7 @@ import (
 type DispatchCreds struct {
 	Password       string
 	PasswordFile   string
+	DictDir        string
 	UserAppend     []string
 	PasswordAppend []string
 	NoBrute        bool
@@ -37,6 +38,7 @@ func applyDispatchCreds(info *structs.HostInfo, creds DispatchCreds) {
 	}
 	info.Password = creds.Password
 	info.PasswordFile = creds.PasswordFile
+	info.DictDir = creds.DictDir
 	info.UserAppend = append([]string(nil), creds.UserAppend...)
 	info.PasswordAppend = append([]string(nil), creds.PasswordAppend...)
 	info.CredentialPairLimit = creds.CredentialPairLimit

@@ -44,7 +44,7 @@ export async function exportProjectAssetDiscoveryQuery(
     projectId: string,
     snapshotId: number,
 ): Promise<Blob> {
-    return request.get<Blob, Blob>(
+    return request.get<Blob>(
         `/projects/${encodeURIComponent(projectId)}/asset-discovery/queries/${encodeURIComponent(String(snapshotId))}/export`,
         { responseType: 'blob' },
     );

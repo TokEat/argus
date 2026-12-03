@@ -17,6 +17,9 @@ func TestNormalizeTargetWithPath(t *testing.T) {
 		{"empty", "", ""},
 		{"unknown", "unknown", "unknown"},
 		{"no scheme host:port/path unchanged", "host:8080/app1", "host:8080/app1"},
+		{"ipv6 default https port", "https://[2001:db8::1]/app1/x", "https://[2001:db8::1]:443/app1"},
+		{"ipv6 explicit port", "http://[2001:db8::1]:8080/login", "http://[2001:db8::1]:8080/login"},
+		{"ipv6 non-http scheme without port", "ssh://[2001:db8::1]", "ssh://[2001:db8::1]"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

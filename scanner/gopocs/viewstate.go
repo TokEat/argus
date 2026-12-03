@@ -15,6 +15,7 @@ import (
 	"github.com/TokEat/argus/scanner/structs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -70,7 +71,7 @@ func ViewStateKeyCheck(info *structs.HostInfo) {
 		gologger.AuditTimeLogger("[Go] [ViewState] generator not present")
 	}
 
-	keys := loadMachineKeys()
+	keys := loadMachineKeysFor(info)
 	gologger.AuditTimeLogger("[Go] [ViewState] loaded %d candidate keys", len(keys))
 	if len(keys) == 0 {
 		gologger.AuditTimeLogger("[Go] [ViewState] no machine keys available, skip")
@@ -297,11 +298,17 @@ func fromHexChar(c byte) byte {
 }
 
 func loadMachineKeys() []viewstateKey {
+	return loadMachineKeysFor(nil)
+}
+
+func loadMachineKeysFor(info *structs.HostInfo) []viewstateKey {
 	var lines []string
 	// external overrides (aggregate)
 	candidates := []string{
-		"config/dict/machineKeys.txt",
-		"test/machineKeys.txt",
+		filepath.Join(effectiveDictDir(info), "machineKeys.txt"),
+	}
+	if info == nil || strings.TrimSpace(info.DictDir) == "" {
+		candidates = append(candidates, "test/machineKeys.txt")
 	}
 	for _, p := range candidates {
 		if !fileExists(p) {
@@ -318,9 +325,9 @@ func loadMachineKeys() []viewstateKey {
 		_ = f.Close()
 	}
 	if len(lines) == 0 {
-		// fallback to embedded
-		defaultMachineKeys = strings.ReplaceAll(defaultMachineKeys, "\r\n", "\n")
-		lines = strings.Split(defaultMachineKeys, "\n")
+		// fallback to immutable embedded baseline without mutating package globals
+		normalized := strings.ReplaceAll(embeddedDicts["machineKeys.txt"], "\r\n", "\n")
+		lines = strings.Split(normalized, "\n")
 	}
 	var ks []viewstateKey
 	for _, ln := range lines {

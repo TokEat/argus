@@ -1,9 +1,6 @@
 package db
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -125,10 +122,10 @@ var ErrAssetDiscoveryNotebookDistributionIdempotencyConflict = errors.New("asset
 func FindAssetDiscoveryNotebookDistributionReplayTx(tx *gorm.DB, tenantID, projectID, operatorID, key, rootTaskID, planHash string, itemIDs []uint) (AssetDiscoveryNotebookDistributionIntent, AssetDiscoveryNotebookDistributionMaterialization, bool, error) {
 	var intent AssetDiscoveryNotebookDistributionIntent
 	var materialization AssetDiscoveryNotebookDistributionMaterialization
-	if tx == nil || !validIdempotencyKey(key) || !validHash(planHash) {
+	if tx == nil || !ValidIdempotencyKey(key) || !ValidSHA256Hex(planHash) {
 		return intent, materialization, false, errors.New("invalid distribution replay lookup")
 	}
-	keyHash := distributionHash(key)
+	keyHash := SHA256Hex(key)
 	err := tx.Where("tenant_id = ? AND project_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, operatorID, assetDiscoveryNotebookDistributionOperation, keyHash).First(&intent).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return intent, materialization, false, nil
@@ -136,7 +133,7 @@ func FindAssetDiscoveryNotebookDistributionReplayTx(tx *gorm.DB, tenantID, proje
 	if err != nil {
 		return intent, materialization, false, err
 	}
-	if intent.RootTaskID != rootTaskID || !constantEqual(intent.PlanHash, planHash) {
+	if intent.RootTaskID != rootTaskID || !ConstantTimeEqual(intent.PlanHash, planHash) {
 		return intent, materialization, false, ErrAssetDiscoveryNotebookDistributionIdempotencyConflict
 	}
 	var items []AssetDiscoveryNotebookDistributionIntentItem
@@ -191,7 +188,7 @@ func RecordAssetDiscoveryNotebookDistributionIntentTx(tx *gorm.DB, draft AssetDi
 	if err != nil {
 		return result, err
 	}
-	keyHash := distributionHash(draft.IdempotencyKey)
+	keyHash := SHA256Hex(draft.IdempotencyKey)
 	requestHash := distributionRequestHash(draft, items)
 	candidate := AssetDiscoveryNotebookDistributionIntent{SchemaVersion: draft.SchemaVersion, TenantID: draft.TenantID, ProjectID: draft.ProjectID, RootTaskID: draft.RootTaskID, OperatorID: draft.OperatorID, Operation: assetDiscoveryNotebookDistributionOperation, IdempotencyKeyHash: keyHash, RequestHash: requestHash, PlanHash: draft.PlanHash, PreviewSchemaVersion: draft.PreviewSchemaVersion, TaskStatus: draft.TaskStatus, ConfigVersion: draft.ConfigVersion, ConfigHash: draft.ConfigHash, RuleVersion: draft.RuleVersion, Selected: draft.Selected, Fresh: draft.Fresh, Duplicate: draft.Duplicate, ScopeAdded: draft.ScopeAdded, SeedTargetsAdded: draft.SeedTargetsAdded, BatchCount: draft.BatchCount, Status: assetDiscoveryNotebookDistributionStatus, CreatedAt: time.Now().UTC()}
 	created := tx.Clauses(clause.OnConflict{
@@ -245,10 +242,10 @@ func validateDistributionDraft(d AssetDiscoveryNotebookDistributionIntentDraft) 
 	if strings.TrimSpace(d.TaskStatus) == "" || strings.TrimSpace(d.TaskStatus) != d.TaskStatus || len(d.TaskStatus) > 64 || strings.TrimSpace(d.RuleVersion) != d.RuleVersion || len(d.RuleVersion) > 8192 {
 		return errors.New("invalid distribution intent task or rule binding")
 	}
-	if !validIdempotencyKey(d.IdempotencyKey) {
+	if !ValidIdempotencyKey(d.IdempotencyKey) {
 		return errors.New("invalid distribution intent idempotency key")
 	}
-	if !validHash(d.PlanHash) || !validHash(d.ConfigHash) {
+	if !ValidSHA256Hex(d.PlanHash) || !ValidSHA256Hex(d.ConfigHash) {
 		return errors.New("invalid distribution intent hash")
 	}
 	if d.Selected < 1 || d.Selected > 100 || d.Fresh < 0 || d.Duplicate < 0 || d.ScopeAdded < 0 || d.SeedTargetsAdded < 0 || d.BatchCount < 0 || d.Selected != d.Fresh+d.Duplicate || d.ScopeAdded > d.Fresh || d.SeedTargetsAdded > d.Fresh || d.BatchCount > d.Fresh {
@@ -266,7 +263,7 @@ func normalizeDistributionIntentItems(d AssetDiscoveryNotebookDistributionIntent
 	items := make([]AssetDiscoveryNotebookDistributionIntentItem, len(copyIn))
 	seenID, seenHash := map[uint]bool{}, map[string]bool{}
 	for i, s := range copyIn {
-		if s.NotebookItemID == 0 || seenID[s.NotebookItemID] || seenHash[s.TargetHash] || strings.TrimSpace(s.NormalizedTarget) == "" || strings.TrimSpace(s.NormalizedTarget) != s.NormalizedTarget || len(s.NormalizedTarget) > 8192 || !validHash(s.TargetHash) || (s.Disposition != "new" && s.Disposition != "duplicate") {
+		if s.NotebookItemID == 0 || seenID[s.NotebookItemID] || seenHash[s.TargetHash] || strings.TrimSpace(s.NormalizedTarget) == "" || strings.TrimSpace(s.NormalizedTarget) != s.NormalizedTarget || len(s.NormalizedTarget) > 8192 || !ValidSHA256Hex(s.TargetHash) || (s.Disposition != "new" && s.Disposition != "duplicate") {
 			return nil, errors.New("invalid distribution intent item snapshot")
 		}
 		seenID[s.NotebookItemID], seenHash[s.TargetHash] = true, true
@@ -296,39 +293,20 @@ func distributionRequestHash(d AssetDiscoveryNotebookDistributionIntentDraft, it
 		write(item.NormalizedTarget)
 		write(item.Disposition)
 	}
-	return distributionHash(b.String())
+	return SHA256Hex(b.String())
 }
 
 func sameDistributionIntent(a, b AssetDiscoveryNotebookDistributionIntent) bool {
-	return a.SchemaVersion == b.SchemaVersion && a.TenantID == b.TenantID && a.ProjectID == b.ProjectID && a.RootTaskID == b.RootTaskID && a.OperatorID == b.OperatorID && a.Operation == b.Operation && constantEqual(a.IdempotencyKeyHash, b.IdempotencyKeyHash) && constantEqual(a.RequestHash, b.RequestHash) && constantEqual(a.PlanHash, b.PlanHash) && a.PreviewSchemaVersion == b.PreviewSchemaVersion && a.TaskStatus == b.TaskStatus && a.ConfigVersion == b.ConfigVersion && constantEqual(a.ConfigHash, b.ConfigHash) && a.RuleVersion == b.RuleVersion && a.Selected == b.Selected && a.Fresh == b.Fresh && a.Duplicate == b.Duplicate && a.ScopeAdded == b.ScopeAdded && a.SeedTargetsAdded == b.SeedTargetsAdded && a.BatchCount == b.BatchCount && a.Status == b.Status
+	return a.SchemaVersion == b.SchemaVersion && a.TenantID == b.TenantID && a.ProjectID == b.ProjectID && a.RootTaskID == b.RootTaskID && a.OperatorID == b.OperatorID && a.Operation == b.Operation && ConstantTimeEqual(a.IdempotencyKeyHash, b.IdempotencyKeyHash) && ConstantTimeEqual(a.RequestHash, b.RequestHash) && ConstantTimeEqual(a.PlanHash, b.PlanHash) && a.PreviewSchemaVersion == b.PreviewSchemaVersion && a.TaskStatus == b.TaskStatus && a.ConfigVersion == b.ConfigVersion && ConstantTimeEqual(a.ConfigHash, b.ConfigHash) && a.RuleVersion == b.RuleVersion && a.Selected == b.Selected && a.Fresh == b.Fresh && a.Duplicate == b.Duplicate && a.ScopeAdded == b.ScopeAdded && a.SeedTargetsAdded == b.SeedTargetsAdded && a.BatchCount == b.BatchCount && a.Status == b.Status
 }
 func sameDistributionItems(a, b []AssetDiscoveryNotebookDistributionIntentItem) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
-		if a[i].Position != b[i].Position || a[i].NotebookItemID != b[i].NotebookItemID || !constantEqual(a[i].TargetHash, b[i].TargetHash) || !constantEqual(a[i].NormalizedTarget, b[i].NormalizedTarget) || a[i].Disposition != b[i].Disposition {
+		if a[i].Position != b[i].Position || a[i].NotebookItemID != b[i].NotebookItemID || !ConstantTimeEqual(a[i].TargetHash, b[i].TargetHash) || !ConstantTimeEqual(a[i].NormalizedTarget, b[i].NormalizedTarget) || a[i].Disposition != b[i].Disposition {
 			return false
 		}
 	}
 	return true
 }
-func validIdempotencyKey(key string) bool {
-	if len(key) < 1 || len(key) > 128 {
-		return false
-	}
-	for _, r := range key {
-		if r < 0x21 || r > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-func validHash(value string) bool {
-	return len(value) == 64 && strings.ToLower(value) == value && func() bool { _, err := hex.DecodeString(value); return err == nil }()
-}
-func distributionHash(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
-func constantEqual(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }

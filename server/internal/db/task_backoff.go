@@ -1,7 +1,7 @@
 package db
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"time"
 )
 
@@ -30,11 +30,8 @@ func BackoffForRetry(retryCount int) time.Duration {
 	return delay
 }
 
-// backoffRNG jitters backoff delays so that many simultaneously-failed tasks
-// do not all become eligible again in lockstep (thundering herd).
-var backoffRNG = rand.New(rand.NewSource(time.Now().UnixNano()))
-
-// jitterBackoff applies ±20% jitter to a backoff delay.
+// jitterBackoff applies ±20% concurrency-safe jitter to a backoff delay so that
+// many simultaneously-failed tasks do not become eligible again in lockstep.
 func jitterBackoff(d time.Duration) time.Duration {
 	if d <= 0 {
 		return d
@@ -43,7 +40,7 @@ func jitterBackoff(d time.Duration) time.Duration {
 	if spread <= 0 {
 		return d
 	}
-	return d + time.Duration(backoffRNG.Int63n(2*spread+1)-spread)
+	return d + time.Duration(rand.Int64N(2*spread+1)-spread)
 }
 
 // RetryEligibleAt returns the absolute time at which a retry with the given

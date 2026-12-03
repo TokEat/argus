@@ -139,8 +139,8 @@ export const useCloudAccounts = ({ isAdmin, onDashboardRefresh }: UseCloudAccoun
             message.loading({ content: '正在连接云厂商测试凭证...', key: 'testAK', duration: 0 });
             const result = await testCloudAccount(id);
             message.destroy('testAK');
-            if (result && (result as any).status === 'error') {
-                message.error(`连通性测试失败: ${(result as any).message || '未知错误'}`);
+            if (result && result.status === 'error') {
+                message.error(`连通性测试失败: ${result.message || '未知错误'}`);
             } else {
                 message.success('凭证连通性测试通过');
             }

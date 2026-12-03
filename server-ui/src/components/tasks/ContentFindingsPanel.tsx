@@ -3,7 +3,8 @@ import { Input, Select, Space, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { LinkOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { listCrawlSiteCandidates, listSensitiveFindings } from '../../services/api';
-import { DEFAULT_RESULT_PAGE_SIZE } from '../../pages/taskResultTabs';
+import { getOptionalActiveProjectId } from '../../utils/session';
+import { DEFAULT_RESULT_PAGE_SIZE } from '../../utils/taskResultTabs';
 import ResultTable from './ResultTable';
 
 const { Text } = Typography;
@@ -110,7 +111,7 @@ const ContentFindingsPanel: React.FC<ContentFindingsPanelProps> = ({ taskId, act
     const fetchCrawl = useCallback(async (page: number, pageSize: number) => {
         setCrawlLoading(true);
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const res = await listCrawlSiteCandidates({
                 taskId: taskId || undefined,
                 projectId,
@@ -132,7 +133,7 @@ const ContentFindingsPanel: React.FC<ContentFindingsPanelProps> = ({ taskId, act
     const fetchSensitive = useCallback(async (page: number, pageSize: number) => {
         setSensitiveLoading(true);
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const res = await listSensitiveFindings({
                 taskId: taskId || undefined,
                 projectId,

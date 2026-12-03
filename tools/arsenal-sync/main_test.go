@@ -24,6 +24,7 @@ func TestExportSeedDBToConfigDirExportsApprovedRules(t *testing.T) {
 		row("workflow", "workflow.yaml", "Approved", "Demo:\n  type:\n    - root\n  pocs:\n    - demo-poc\n"),
 		row("dir", "dir.yaml", "Approved", "Demo:\n  - /demo/\n"),
 		row("poc", "demo-poc.yaml", "Approved", "id: demo-poc\ninfo:\n  name: demo\n  severity: info\n"),
+		row("active_fingerprint", "shiro-detect.yaml", "Approved", "id: shiro-detect\ninfo:\n  name: shiro\n  severity: info\n"),
 		row("poc", "draft-poc.yaml", "Draft", "id: draft-poc\n"),
 		row("poc_asset", "helpers/payloads.txt", "Approved", "payload\n"),
 		row("config_asset", "dict/mysql.txt", "Approved", "root:root\n"),
@@ -40,6 +41,7 @@ func TestExportSeedDBToConfigDirExportsApprovedRules(t *testing.T) {
 	assertFileContent(t, filepath.Join(stagingDir, "workflow.yaml"), "Demo:\n  type:\n    - root\n  pocs:\n    - demo-poc\n")
 	assertFileContent(t, filepath.Join(stagingDir, "dir.yaml"), "Demo:\n  - /demo/\n")
 	assertFileContent(t, filepath.Join(stagingDir, "pocs", "demo-poc.yaml"), "id: demo-poc\ninfo:\n  name: demo\n  severity: info\n")
+	assertFileContent(t, filepath.Join(stagingDir, "active-fingerprints", "shiro-detect.yaml"), "id: shiro-detect\ninfo:\n  name: shiro\n  severity: info\n")
 	assertFileContent(t, filepath.Join(stagingDir, "pocs", "helpers", "payloads.txt"), "payload\n")
 	assertFileContent(t, filepath.Join(stagingDir, "dict", "mysql.txt"), "root:root\n")
 	assertFileContent(t, filepath.Join(stagingDir, "subdomains.txt"), "www\napi\n")
@@ -47,10 +49,10 @@ func TestExportSeedDBToConfigDirExportsApprovedRules(t *testing.T) {
 	assertNotExists(t, filepath.Join(stagingDir, "socket.yaml"))
 	assertNotExists(t, filepath.Join(stagingDir, "api-config.yaml"))
 
-	if summary.ApprovedRows != 7 {
-		t.Fatalf("expected 7 approved managed rows, got %d", summary.ApprovedRows)
+	if summary.ApprovedRows != 8 {
+		t.Fatalf("expected 8 approved managed rows, got %d", summary.ApprovedRows)
 	}
-	if !slices.Contains(summary.ManagedFiles, "dict/") || !slices.Contains(summary.ManagedFiles, "subdomains.txt") {
+	if !slices.Contains(summary.ManagedFiles, "active-fingerprints/") || !slices.Contains(summary.ManagedFiles, "dict/") || !slices.Contains(summary.ManagedFiles, "subdomains.txt") {
 		t.Fatalf("expected managed config assets in summary, got %#v", summary.ManagedFiles)
 	}
 

@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/TokEat/argus/server/internal/cloud"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/ram"
 	"github.com/aliyun/alibaba-cloud-sdk-go/services/sts"
 )
@@ -18,40 +19,9 @@ import (
 // 与 Argus 一键配置所需权限做自动比对。
 // ============================================================================
 
-// PermissionCheckResult 权限检查的完整返回结构
-type PermissionCheckResult struct {
-	// 身份信息
-	AccountID    string `json:"account_id"`
-	IdentityArn  string `json:"identity_arn"`
-	IdentityType string `json:"identity_type"` // "Root" | "RAMUser" | "RAMRole" | "STSToken"
-	UserName     string `json:"user_name,omitempty"`
-
-	// 绑定的策略列表
-	Policies []PolicyInfo `json:"policies"`
-
-	// 一键配置权限比对
-	RequiredPermissions []RequiredPermission `json:"required_permissions"`
-	CanOneClickSetup    bool                 `json:"can_one_click_setup"`
-	MissingPermissions  []string             `json:"missing_permissions"`
-}
-
-// PolicyInfo 单条策略信息
-type PolicyInfo struct {
-	PolicyName     string `json:"policy_name"`
-	PolicyType     string `json:"policy_type"` // "System" | "Custom"
-	Description    string `json:"description"`
-	AttachSource   string `json:"attach_source"` // "User" | "Group:<组名>" | "Role"
-	DefaultVersion string `json:"default_version,omitempty"`
-	PolicyDocument string `json:"policy_document,omitempty"` // 自定义策略展示完整 JSON
-}
-
-// RequiredPermission 一键配置所需的单条权限
-type RequiredPermission struct {
-	ActionPattern string `json:"action_pattern"` // 例: "ecs:RunInstances"
-	Description   string `json:"description"`
-	Category      string `json:"category"` // "ECS" | "VPC" | "OSS"
-	Satisfied     bool   `json:"satisfied"`
-}
+type PermissionCheckResult = cloud.PermissionCheckResult
+type PolicyInfo = cloud.PolicyInfo
+type RequiredPermission = cloud.RequiredPermission
 
 // argusRequiredActions 返回 Argus 一键配置所需的完整权限列表
 func argusRequiredActions() []RequiredPermission {

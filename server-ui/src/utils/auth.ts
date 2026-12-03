@@ -1,3 +1,5 @@
+import { parseTokenClaims } from './session';
+
 export type UserRole = 'viewer' | 'operator' | 'admin';
 
 export const roleLevel: Record<UserRole, number> = {
@@ -17,20 +19,7 @@ export const normalizeRole = (role?: string | null): UserRole => {
     return 'viewer';
 };
 
-export const getTokenClaims = (): Record<string, unknown> => {
-    const token = localStorage.getItem('token') || '';
-    const payload = token.split('.')[1];
-    if (!payload) return {};
-    try {
-        const normalized = payload.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(payload.length / 4) * 4, '=');
-        const json = decodeURIComponent(Array.prototype.map.call(atob(normalized), (c: string) =>
-            `%${(`00${c.charCodeAt(0).toString(16)}`).slice(-2)}`
-        ).join(''));
-        return JSON.parse(json);
-    } catch {
-        return {};
-    }
-};
+export const getTokenClaims = (): Record<string, unknown> => parseTokenClaims();
 
 export const getTokenClaim = (key: string): string => {
     const value = getTokenClaims()[key];

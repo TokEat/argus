@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -90,13 +89,13 @@ func executeCopilotAction(c *gin.Context, actionType string, action CopilotPendi
 
 	switch actionType {
 	case copilotActionCreatePocDraft:
-		return executeCreatePOCDraft(currentTenantID(c), action.Params)
+		return executeCreatePOCDraftByActor(currentTenantID(c), currentUserID(c), action.Params)
 	case copilotActionUpsertWorkflow:
-		return executeUpsertWorkflowDraft(currentTenantID(c), action.Params)
+		return executeUpsertWorkflowDraftByActor(currentTenantID(c), currentUserID(c), action.Params)
 	case copilotActionCreateTaskDraft:
 		return executeCreateTaskDraft(c, action.Params)
 	case copilotActionUpsertDirDraft:
-		return executeUpsertDirDraft(currentTenantID(c), action.Params)
+		return executeUpsertDirDraftByActor(currentTenantID(c), currentUserID(c), action.Params)
 	case copilotActionCreateExpDraft:
 		if !currentUserHasEXPAuthorization(c) {
 			return copilotActionResult{}, errEXPUserAuthorization
@@ -108,6 +107,10 @@ func executeCopilotAction(c *gin.Context, actionType string, action CopilotPendi
 }
 
 func executeCreatePOCDraft(tenantID string, params map[string]interface{}) (copilotActionResult, error) {
+	return executeCreatePOCDraftByActor(tenantID, "", params)
+}
+
+func executeCreatePOCDraftByActor(tenantID, actorID string, params map[string]interface{}) (copilotActionResult, error) {
 	fileName := strings.TrimSpace(stringParam(params, "file_name"))
 	content := stringParam(params, "content")
 	if fileName == "" || content == "" {
@@ -123,33 +126,12 @@ func executeCreatePOCDraft(tenantID string, params map[string]interface{}) (copi
 		return copilotActionResult{}, fmt.Errorf("content is not valid YAML: %w", err)
 	}
 
-	hash := fmt.Sprintf("%x", md5.Sum([]byte(content)))
-	var existing db.Arsenal
-	previousHash := ""
-	previousContent := ""
-	version := 1
-	if err := db.DB.Where("tenant_id = ? AND type = ? AND file_name = ?", tenantID, "poc", fileName).First(&existing).Error; err == nil {
-		previousHash = existing.Hash
-		previousContent = existing.Content
-		version = existing.Version + 1
-	}
-	arsenal := db.Arsenal{
-		ID:              db.BuildTenantArsenalID(tenantID, "poc", fileName),
-		TenantID:        tenantID,
-		Type:            "poc",
-		FileName:        fileName,
-		Content:         content,
-		Hash:            hash,
-		PreviousHash:    previousHash,
-		PreviousContent: previousContent,
-		Version:         version,
-		State:           "Draft",
-	}
-	if err := db.DB.Save(&arsenal).Error; err != nil {
+	arsenal, approvedChanged, err := saveTenantArsenalDraft(tenantID, "poc", fileName, content, actorID)
+	if err != nil {
 		return copilotActionResult{}, err
 	}
-	if err := db.SyncRuleCatalogFromArsenal(); err != nil {
-		return copilotActionResult{}, err
+	if approvedChanged {
+		BumpRuleVersion()
 	}
 	return copilotActionResult{
 		Status:     "saved",
@@ -158,9 +140,9 @@ func executeCreatePOCDraft(tenantID string, params map[string]interface{}) (copi
 		Object: map[string]interface{}{
 			"type":      "poc",
 			"file_name": fileName,
-			"state":     "Draft",
-			"hash":      hash,
-			"version":   version,
+			"state":     arsenal.State,
+			"hash":      arsenal.Hash,
+			"version":   arsenal.Version,
 		},
 	}, nil
 }
@@ -262,6 +244,10 @@ func executeCreateTaskDraft(c *gin.Context, params map[string]interface{}) (copi
 }
 
 func executeUpsertDirDraft(tenantID string, params map[string]interface{}) (copilotActionResult, error) {
+	return executeUpsertDirDraftByActor(tenantID, "", params)
+}
+
+func executeUpsertDirDraftByActor(tenantID, actorID string, params map[string]interface{}) (copilotActionResult, error) {
 	product := strings.TrimSpace(stringParam(params, "product"))
 	paths := stringSliceParam(params, "paths")
 	if product == "" {
@@ -280,7 +266,7 @@ func executeUpsertDirDraft(tenantID string, params map[string]interface{}) (copi
 		return copilotActionResult{}, err
 	}
 	data[product] = paths
-	content, hash, err := saveDirDraft(data, arsenal)
+	saved, err := saveCopilotYAMLDraft(data, arsenal, actorID)
 	if err != nil {
 		return copilotActionResult{}, err
 	}
@@ -292,9 +278,9 @@ func executeUpsertDirDraft(tenantID string, params map[string]interface{}) (copi
 			"type":           "dir",
 			"file_name":      "dir.yaml",
 			"product":        product,
-			"state":          "Draft",
-			"hash":           hash,
-			"content_length": len(content),
+			"state":          saved.State,
+			"hash":           saved.Hash,
+			"content_length": len(saved.Content),
 		},
 	}, nil
 }
@@ -348,6 +334,10 @@ func executeCreateExpDraft(c *gin.Context, params map[string]interface{}) (copil
 }
 
 func executeUpsertWorkflowDraft(tenantID string, params map[string]interface{}) (copilotActionResult, error) {
+	return executeUpsertWorkflowDraftByActor(tenantID, "", params)
+}
+
+func executeUpsertWorkflowDraftByActor(tenantID, actorID string, params map[string]interface{}) (copilotActionResult, error) {
 	product := strings.TrimSpace(stringParam(params, "product"))
 	if product == "" {
 		return copilotActionResult{}, fmt.Errorf("product is required")
@@ -372,8 +362,12 @@ func executeUpsertWorkflowDraft(tenantID string, params map[string]interface{}) 
 	if err != nil {
 		return copilotActionResult{}, err
 	}
-	data[product] = WorkflowEntry{Type: types, Pocs: pocs}
-	content, hash, err := saveWorkflowDraft(data, arsenal)
+	riskLevel := strings.TrimSpace(stringParam(params, "risk_level"))
+	if riskLevel == "" {
+		riskLevel = data[product].RiskLevel
+	}
+	data[product] = WorkflowEntry{Type: types, Pocs: pocs, RiskLevel: riskLevel}
+	saved, err := saveCopilotYAMLDraft(data, arsenal, actorID)
 	if err != nil {
 		return copilotActionResult{}, err
 	}
@@ -385,55 +379,26 @@ func executeUpsertWorkflowDraft(tenantID string, params map[string]interface{}) 
 			"type":           "workflow",
 			"file_name":      "workflow.yaml",
 			"product":        product,
-			"state":          "Draft",
-			"hash":           hash,
-			"content_length": len(content),
+			"state":          saved.State,
+			"hash":           saved.Hash,
+			"content_length": len(saved.Content),
 		},
 	}, nil
 }
 
-func saveDirDraft(data map[string][]string, arsenal *db.Arsenal) (string, string, error) {
+func saveCopilotYAMLDraft(data interface{}, arsenal *db.Arsenal, actorID string) (db.Arsenal, error) {
 	out, err := yaml.Marshal(data)
 	if err != nil {
-		return "", "", err
+		return db.Arsenal{}, err
 	}
-	content := string(out)
-	hash := fmt.Sprintf("%x", md5.Sum(out))
-	arsenal.PreviousContent = arsenal.Content
-	arsenal.PreviousHash = arsenal.Hash
-	arsenal.Content = content
-	arsenal.Hash = hash
-	arsenal.State = "Draft"
-	arsenal.Version++
-	if err := db.DB.Save(arsenal).Error; err != nil {
-		return "", "", err
-	}
-	if err := db.SyncRuleCatalogFromArsenal(); err != nil {
-		return "", "", err
-	}
-	return content, hash, nil
-}
-
-func saveWorkflowDraft(data map[string]WorkflowEntry, arsenal *db.Arsenal) (string, string, error) {
-	out, err := yaml.Marshal(data)
+	saved, approvedChanged, err := saveTenantArsenalDraft(arsenal.TenantID, arsenal.Type, arsenal.FileName, string(out), actorID)
 	if err != nil {
-		return "", "", err
+		return db.Arsenal{}, err
 	}
-	content := string(out)
-	hash := fmt.Sprintf("%x", md5.Sum(out))
-	arsenal.PreviousContent = arsenal.Content
-	arsenal.PreviousHash = arsenal.Hash
-	arsenal.Content = content
-	arsenal.Hash = hash
-	arsenal.State = "Draft"
-	arsenal.Version++
-	if err := db.DB.Save(arsenal).Error; err != nil {
-		return "", "", err
+	if approvedChanged {
+		BumpRuleVersion()
 	}
-	if err := db.SyncRuleCatalogFromArsenal(); err != nil {
-		return "", "", err
-	}
-	return content, hash, nil
+	return saved, nil
 }
 
 func extractPendingActions(content string) []CopilotPendingAction {
@@ -678,8 +643,8 @@ func listAIToolInvocations(c *gin.Context) {
 	limit := clampQueryInt(c.Query("limit"), 50, 1, 200)
 	offset := clampQueryInt(c.Query("offset"), 0, 0, 10000)
 	query := db.DB.Model(&db.AIToolInvocation{}).Where("tenant_id = ?", currentTenantID(c))
-	if role := c.GetString("role"); role != "admin" {
-		query = query.Where("user_id = ?", c.GetString("user_id"))
+	if !currentUserIsAdmin(c) {
+		query = query.Where("user_id = ?", currentUserID(c))
 	}
 	if module := strings.TrimSpace(c.Query("module")); module != "" {
 		query = query.Where("module = ?", module)

@@ -1,6 +1,12 @@
 name: CI
 
 on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -45,6 +51,9 @@ jobs:
           - name: root
             directory: .
             gowork: auto
+          - name: proto
+            directory: shared/proto
+            gowork: auto
           - name: server
             directory: server
             gowork: auto
@@ -64,6 +73,7 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
+            shared/proto/go.sum
             server/go.sum
             mcp/go.sum
             yaksha/go.sum

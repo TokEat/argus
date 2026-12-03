@@ -65,7 +65,7 @@ func vncScanWithConnector(info *structs.HostInfo, connect vncConnector) (tmperr 
 			passwdList = append(passwdList, pass)
 		}
 	}
-	for _, line := range strings.Split(strings.ReplaceAll(vncPasswordDict, "\r\n", "\n"), "\n") {
+	for _, line := range strings.Split(strings.ReplaceAll(resolveDict(info, "vnc.txt"), "\r\n", "\n"), "\n") {
 		pass := strings.TrimSpace(line)
 		if pass != "" {
 			passwdList = append(passwdList, pass)

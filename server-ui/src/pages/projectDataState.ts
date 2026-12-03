@@ -1,4 +1,4 @@
-import { DEFAULT_RESULT_PAGE_SIZE } from './taskResultTabs';
+import { DEFAULT_RESULT_PAGE_SIZE } from '../utils/taskResultTabs';
 
 // 「项目数据」浏览页的路由状态：所有分页/排序/筛选状态都写进 URL 查询参数，
 // 由 useEffect 监听 searchParams 触发拉取，从根本上避免“翻页/筛选后退回第一页”的状态重置 bug。

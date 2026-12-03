@@ -20,7 +20,7 @@ func SshScan(info *structs.HostInfo) (tmperr error) {
 	gologger.AuditTimeLogger("[Go] [SSH-Brute] start try %s:%v", info.Host, info.Ports)
 	defer gologger.AuditTimeLogger("[Go] [SSH-Brute] SshScan return %s:%v", info.Host, info.Ports)
 
-	userPasswdList := sortUserPassword(info, sshUserPasswdDict, []string{"ssh"})
+	userPasswdList := sortUserPassword(info, resolveDict(info, "ssh.txt"), []string{"ssh"})
 
 	// 每个目标只探测一次 TCP RTT，整个爆破循环复用自适应认证超时。
 	authTimeout := authTimeoutFor(info.Host, info.Ports)

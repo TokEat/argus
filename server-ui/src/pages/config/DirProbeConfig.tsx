@@ -31,7 +31,7 @@ const DirProbeConfig: React.FC = () => {
     const handledProduct = useRef<string>('');
     const canManageRules = canAccessRole('admin');
 
-    const fetchData = async () => {
+    const fetchData = useCallback(async () => {
         setLoading(true);
         try {
             const [result, fps] = await Promise.all([getDirDict(), getFingerprintDict()]);
@@ -42,9 +42,9 @@ const DirProbeConfig: React.FC = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [message]);
 
-    useEffect(() => { fetchData(); }, []);
+    useEffect(() => { void fetchData(); }, [fetchData]);
 
     useAutoContext({
         dir_dictionary: {

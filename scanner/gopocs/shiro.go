@@ -255,7 +255,7 @@ func ShiroKeyCheck(info *structs.HostInfo) {
 	}
 
 	content, _ := base64.StdEncoding.DecodeString(CheckContent)
-	t := strings.ReplaceAll(ShiroKeys, "\r\n", "\n")
+	t := strings.ReplaceAll(resolveShiroKeys(info), "\r\n", "\n")
 	ks := strings.Split(t, "\n")
 	for _, key := range ks {
 		gologger.AuditTimeLogger("[Go] [Shiro] try %v key: %v", url, key)

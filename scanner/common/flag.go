@@ -87,171 +87,127 @@ func splitPathAndFileName(path string) (string, string) {
 	return strings.Join(t[:len(t)-1], "/"), t[len(t)-1]
 }
 
-func ReadDirDB() {
-	// 先读取默认的，再读取文件内的进行补充
-	fps := make(map[string]interface{})
-	var err error
-	if !structs.GlobalConfig.RuleFilesOnly {
-		err = yaml.Unmarshal([]byte(EmbedDirDBData), &fps)
-		if err != nil {
-			return
+type cliWorkflowYAMLRule struct {
+	Type      []string `yaml:"type"`
+	Pocs      []string `yaml:"pocs"`
+	RiskLevel string   `yaml:"risk_level"`
+}
+
+func cliRiskRank(riskLevel string) int {
+	switch strings.ToLower(strings.TrimSpace(riskLevel)) {
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low", "info":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func mergeCLIDirYAML(dst map[string][]string, data []byte) error {
+	var raw map[string][]string
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for productName, paths := range raw {
+		for _, p := range paths {
+			dst[p] = append(dst[p], productName)
+			dst[p] = utils.RemoveDuplicateElement(dst[p])
 		}
 	}
+	return nil
+}
 
+func loadCLIDirDB() error {
 	structs.DirDB = make(map[string][]string)
-	for productName, pathsInterfaces := range fps {
-		for _, pathsInterface := range pathsInterfaces.([]interface{}) {
-			p := pathsInterface.(string)
-			_, ok := structs.DirDB[p]
-			if ok {
-				structs.DirDB[p] = append(structs.DirDB[p], productName)
-				structs.DirDB[p] = utils.RemoveDuplicateElement(structs.DirDB[p])
-			} else {
-				structs.DirDB[p] = []string{productName}
-			}
+	if !structs.GlobalConfig.RuleFilesOnly {
+		if err := mergeCLIDirYAML(structs.DirDB, []byte(EmbedDirDBData)); err != nil {
+			return fmt.Errorf("parse embedded directory rules: %w", err)
 		}
 	}
-
-	var data []byte
-	if !fileExists(structs.GlobalConfig.DirSearchYaml) {
-		return
-	}
-	data, err = os.ReadFile(structs.GlobalConfig.DirSearchYaml)
-	if err != nil {
-		return
-	}
-
-	fps = make(map[string]interface{})
-	err = yaml.Unmarshal(data, &fps)
-	if err != nil {
-		return
-	}
-	for productName, pathsInterfaces := range fps {
-		for _, pathsInterface := range pathsInterfaces.([]interface{}) {
-			p := pathsInterface.(string)
-			_, ok := structs.DirDB[p]
-			if ok {
-				structs.DirDB[p] = append(structs.DirDB[p], productName)
-				structs.DirDB[p] = utils.RemoveDuplicateElement(structs.DirDB[p])
-			} else {
-				structs.DirDB[p] = []string{productName}
-			}
+	if fileExists(structs.GlobalConfig.DirSearchYaml) {
+		data, err := os.ReadFile(structs.GlobalConfig.DirSearchYaml)
+		if err != nil {
+			return fmt.Errorf("read directory rules: %w", err)
 		}
+		if err := mergeCLIDirYAML(structs.DirDB, data); err != nil {
+			return fmt.Errorf("parse directory rules: %w", err)
+		}
+	} else if structs.GlobalConfig.RuleFilesOnly && strings.TrimSpace(structs.GlobalConfig.DirSearchYaml) != "" {
+		return fmt.Errorf("read directory rules %s: file does not exist", structs.GlobalConfig.DirSearchYaml)
 	}
+	return nil
+}
 
+func ReadDirDB() {
+	if err := loadCLIDirDB(); err != nil {
+		gologger.Error().Msgf("%v", err)
+	}
 }
 
 func IsLinux() bool {
-	os := runtime.GOOS
-	if os == "linux" {
-		return true
-	}
-	return false
+	return runtime.GOOS == "linux"
 }
 
 //go:embed config/workflow.yaml
 var EmbedWorkFlowData string
 
-func ReadWorkFlowDB() {
+func mergeCLIWorkflowYAML(dst map[string]structs.WorkFlowEntity, data []byte) error {
+	var raw map[string]cliWorkflowYAMLRule
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for productName, rule := range raw {
+		entity := dst[productName]
+		for _, entry := range rule.Type {
+			switch strings.ToLower(strings.TrimSpace(entry)) {
+			case "root":
+				entity.RootType = true
+			case "dir":
+				entity.DirType = true
+			case "base":
+				entity.BaseType = true
+			case "dir-fallback":
+				entity.DirFallback = true
+			}
+		}
+		if cliRiskRank(rule.RiskLevel) > cliRiskRank(entity.RiskLevel) {
+			entity.RiskLevel = strings.ToLower(strings.TrimSpace(rule.RiskLevel))
+		}
+		entity.PocsName = append(entity.PocsName, rule.Pocs...)
+		entity.PocsName = utils.RemoveDuplicateElement(entity.PocsName)
+		dst[productName] = entity
+	}
+	return nil
+}
+
+func loadCLIWorkFlowDB() error {
 	structs.WorkFlowDB = make(map[string]structs.WorkFlowEntity)
-	fps := make(map[string]interface{})
-	var err error
 	if !structs.GlobalConfig.RuleFilesOnly {
-		err = yaml.Unmarshal([]byte(EmbedWorkFlowData), &fps)
-	}
-	if err == nil && !structs.GlobalConfig.RuleFilesOnly {
-		for productName, rulesInterface := range fps {
-			var workflowEntity structs.WorkFlowEntity
-			ruleInterface := rulesInterface.(map[string]interface{})
-			types := ruleInterface["type"]
-			pocs := ruleInterface["pocs"]
-			for _, v := range types.([]interface{}) {
-				vString := v.(string)
-				if strings.ToLower(vString) == "root" {
-					workflowEntity.RootType = true
-				} else if strings.ToLower(vString) == "dir" {
-					workflowEntity.DirType = true
-				} else if strings.ToLower(vString) == "base" {
-					workflowEntity.BaseType = true
-				} else if strings.ToLower(vString) == "dir-fallback" {
-					workflowEntity.DirFallback = true
-				}
-			}
-			for _, v := range pocs.([]interface{}) {
-				vString := v.(string)
-				workflowEntity.PocsName = append(workflowEntity.PocsName, vString)
-			}
-			workflowEntity.PocsName = utils.RemoveDuplicateElement(workflowEntity.PocsName)
-			structs.WorkFlowDB[productName] = workflowEntity
+		if err := mergeCLIWorkflowYAML(structs.WorkFlowDB, []byte(EmbedWorkFlowData)); err != nil {
+			return fmt.Errorf("parse embedded workflow rules: %w", err)
 		}
 	}
-
 	workflowPath := structs.GlobalConfig.WorkflowYamlPath
-
-	var data []byte
-	if !fileExists(workflowPath) {
-		return
-	}
-	data, err = os.ReadFile(workflowPath)
-	if err != nil {
-		return
-	}
-	fps = make(map[string]interface{})
-	err = yaml.Unmarshal(data, &fps)
-	if err != nil {
-		return
-	}
-
-	for productName, rulesInterface := range fps {
-		_, ok := structs.WorkFlowDB[productName]
-		if ok {
-			we, _ := structs.WorkFlowDB[productName]
-			ruleInterface := rulesInterface.(map[string]interface{})
-			types := ruleInterface["type"]
-			pocs := ruleInterface["pocs"]
-			for _, v := range types.([]interface{}) {
-				vString := v.(string)
-				if strings.ToLower(vString) == "root" {
-					we.RootType = true
-				} else if strings.ToLower(vString) == "dir" {
-					we.DirType = true
-				} else if strings.ToLower(vString) == "base" {
-					we.BaseType = true
-				} else if strings.ToLower(vString) == "dir-fallback" {
-					we.DirFallback = true
-				}
-			}
-			for _, v := range pocs.([]interface{}) {
-				vString := v.(string)
-				if utils.GetItemInArray(we.PocsName, vString) == -1 {
-					we.PocsName = append(we.PocsName, vString)
-				}
-			}
-			structs.WorkFlowDB[productName] = we
-		} else {
-			var workflowEntity structs.WorkFlowEntity
-			ruleInterface := rulesInterface.(map[string]interface{})
-			types := ruleInterface["type"]
-			pocs := ruleInterface["pocs"]
-			for _, v := range types.([]interface{}) {
-				vString := v.(string)
-				if strings.ToLower(vString) == "root" {
-					workflowEntity.RootType = true
-				} else if strings.ToLower(vString) == "dir" {
-					workflowEntity.DirType = true
-				} else if strings.ToLower(vString) == "base" {
-					workflowEntity.BaseType = true
-				} else if strings.ToLower(vString) == "dir-fallback" {
-					workflowEntity.DirFallback = true
-				}
-			}
-			for _, v := range pocs.([]interface{}) {
-				vString := v.(string)
-				workflowEntity.PocsName = append(workflowEntity.PocsName, vString)
-			}
-			workflowEntity.PocsName = utils.RemoveDuplicateElement(workflowEntity.PocsName)
-			structs.WorkFlowDB[productName] = workflowEntity
+	if fileExists(workflowPath) {
+		data, err := os.ReadFile(workflowPath)
+		if err != nil {
+			return fmt.Errorf("read workflow rules: %w", err)
 		}
+		if err := mergeCLIWorkflowYAML(structs.WorkFlowDB, data); err != nil {
+			return fmt.Errorf("parse workflow rules: %w", err)
+		}
+	} else if structs.GlobalConfig.RuleFilesOnly && strings.TrimSpace(workflowPath) != "" {
+		return fmt.Errorf("read workflow rules %s: file does not exist", workflowPath)
+	}
+	return nil
+}
+
+func ReadWorkFlowDB() {
+	if err := loadCLIWorkFlowDB(); err != nil {
+		gologger.Error().Msgf("%v", err)
 	}
 }
 
@@ -458,13 +414,17 @@ func prepare() error {
 	}
 	gologger.Info().Msgf("YAML指纹数据: %d 条\n", len(structs.FingerprintDB))
 
-	ReadWorkFlowDB()
+	if err := loadCLIWorkFlowDB(); err != nil {
+		return err
+	}
 	if len(structs.WorkFlowDB) == 0 {
 		return fmt.Errorf("workflow rule database is empty")
 	}
 	gologger.Info().Msgf("漏洞检测支持指纹: %d 条", len(structs.WorkFlowDB))
 
-	ReadDirDB()
+	if err := loadCLIDirDB(); err != nil {
+		return err
+	}
 	if len(structs.DirDB) == 0 {
 		return fmt.Errorf("directory fingerprint database is empty")
 	}
@@ -484,62 +444,38 @@ func initializeLegacyResponseStores() error {
 	return nil
 }
 
+func mergeCLIFingerYAML(dst map[string][]string, data []byte) error {
+	var raw map[string][]string
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for productName, rules := range raw {
+		dst[productName] = append(dst[productName], rules...)
+		dst[productName] = utils.RemoveDuplicateElement(dst[productName])
+	}
+	return nil
+}
+
 func parseFingerDB() error {
-	fps := make(map[string]interface{})
+	structs.FingerprintDB = nil
+	m := make(map[string][]string)
 	if !structs.GlobalConfig.RuleFilesOnly {
-		err := yaml.Unmarshal([]byte(EmbedFingerData), &fps)
-		if err != nil {
+		if err := mergeCLIFingerYAML(m, []byte(EmbedFingerData)); err != nil {
 			return fmt.Errorf("parse embedded fingerprint rules: %w", err)
 		}
 	}
 
-	m := make(map[string][]string)
-
-	for productName, rulesInterface := range fps {
-		for _, ruleInterface := range rulesInterface.([]interface{}) {
-			ruleL := ruleInterface.(string)
-			_, ok := m[productName]
-			if ok {
-				f, _ := m[productName]
-				if utils.GetItemInArray(f, ruleL) == -1 {
-					f = append(f, ruleL)
-				}
-				m[productName] = f
-			} else {
-				m[productName] = []string{ruleL}
-			}
-		}
-	}
-
 	fingerPath := structs.GlobalConfig.FingerConfigFilePath
-
 	if fileExists(fingerPath) {
 		data, err := os.ReadFile(fingerPath)
 		if err != nil {
 			return fmt.Errorf("read fingerprint rules: %w", err)
 		}
-		fps = make(map[string]interface{})
-		err = yaml.Unmarshal(data, &fps)
-		if err != nil {
+		if err := mergeCLIFingerYAML(m, data); err != nil {
 			return fmt.Errorf("parse fingerprint rules: %w", err)
 		}
-		if err == nil {
-			for productName, rulesInterface := range fps {
-				for _, ruleInterface := range rulesInterface.([]interface{}) {
-					ruleL := ruleInterface.(string)
-					_, ok := m[productName]
-					if ok {
-						f, _ := m[productName]
-						if utils.GetItemInArray(f, ruleL) == -1 {
-							f = append(f, ruleL)
-						}
-						m[productName] = f
-					} else {
-						m[productName] = []string{ruleL}
-					}
-				}
-			}
-		}
+	} else if structs.GlobalConfig.RuleFilesOnly && strings.TrimSpace(fingerPath) != "" {
+		return fmt.Errorf("read fingerprint rules %s: file does not exist", fingerPath)
 	}
 
 	for productName, ruleLs := range m {
@@ -762,7 +698,3 @@ func flagAudit() {
 }
 
 var PortCommon100 = scanpolicy.Common100Ports
-
-// PortTOP100 is retained for source compatibility with older callers.
-// Deprecated: use PortCommon100 or scanpolicy.Top1000TCPPorts.
-var PortTOP100 = PortCommon100

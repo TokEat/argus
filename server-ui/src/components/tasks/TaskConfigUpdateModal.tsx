@@ -6,6 +6,7 @@ import ScanPolicyComposer, {
     type ScanPolicyFormValues,
 } from './ScanPolicyComposer';
 import { getTaskConfigRevisions, getTaskDetail, updateTaskConfig } from '../../services/api';
+import { getActiveProjectId } from '../../utils/session';
 
 export type TaskConfigUpdateFormValues = ScanPolicyFormValues & { change_note?: string };
 
@@ -24,7 +25,7 @@ function targetsTextFromOriginal(raw?: string): string {
 
 export function resolveTaskProjectId(detail: API.TaskDetailResponse, fallback?: string): string {
     const task = detail.task as { project_id?: string; ProjectID?: string };
-    return [task.project_id, task.ProjectID, fallback, localStorage.getItem('active_project_id') || '']
+    return [task.project_id, task.ProjectID, fallback, getActiveProjectId()]
         .map((value) => String(value || '').trim())
         .find(Boolean) || '';
 }

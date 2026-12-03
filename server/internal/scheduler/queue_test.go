@@ -252,6 +252,39 @@ func TestAgentQueueRespectsPriorityOrdering(t *testing.T) {
 	}
 }
 
+func TestTaskQueueMemoryModeSupportsDeliveryIDsPendingCountAndNackRequeue(t *testing.T) {
+	queue := NewTaskQueue("")
+	defer queue.Close()
+
+	ctx := context.Background()
+	if err := queue.PushTask(ctx, &pb.Task{TaskId: "mem-nack-shared", Priority: PriorityUrgent}); err != nil {
+		t.Fatalf("push shared task: %v", err)
+	}
+	popped, deliveryID, err := queue.TryPopTask(ctx, "agent-mismatch")
+	if err != nil || popped == nil || deliveryID == "" {
+		t.Fatalf("expected non-empty memory delivery id, got task=%+v id=%q err=%v", popped, deliveryID, err)
+	}
+	if counts := queue.PendingCount(ctx); counts[priorityQueues[PriorityUrgent]] != 1 {
+		t.Fatalf("expected 1 pending urgent delivery, got %+v", counts)
+	}
+	if err := queue.NackTask(ctx, deliveryID); err != nil {
+		t.Fatalf("nack memory task: %v", err)
+	}
+	if counts := queue.PendingCount(ctx); len(counts) != 0 {
+		t.Fatalf("expected pending count cleared after Nack, got %+v", counts)
+	}
+	requeued, deliveryID2, err := queue.TryPopTask(ctx, "agent-matched")
+	if err != nil || requeued == nil || requeued.TaskId != "mem-nack-shared" || deliveryID2 == "" || deliveryID2 == deliveryID {
+		t.Fatalf("expected NackTask to requeue shared task with fresh delivery id, got task=%+v id=%q err=%v", requeued, deliveryID2, err)
+	}
+	if err := queue.AckTask(ctx, deliveryID2); err != nil {
+		t.Fatalf("ack memory task: %v", err)
+	}
+	if counts := queue.PendingCount(ctx); len(counts) != 0 {
+		t.Fatalf("expected pending count cleared after Ack, got %+v", counts)
+	}
+}
+
 func queueIsHealthy(queue *TaskQueue) bool {
 	queue.chMu.Lock()
 	defer queue.chMu.Unlock()

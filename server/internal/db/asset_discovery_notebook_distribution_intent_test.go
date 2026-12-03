@@ -43,7 +43,7 @@ func TestRecordAssetDiscoveryNotebookDistributionIntentReplayAndConflict(t *test
 	if first.Replayed || first.Intent.ID == 0 || len(first.Items) != 2 || first.Items[0].NotebookItemID != 1 || first.Items[0].Position != 0 {
 		t.Fatalf("unexpected first record: %#v", first)
 	}
-	if first.Intent.IdempotencyKeyHash == draft.IdempotencyKey || !validHash(first.Intent.IdempotencyKeyHash) {
+	if first.Intent.IdempotencyKeyHash == draft.IdempotencyKey || !ValidSHA256Hex(first.Intent.IdempotencyKeyHash) {
 		t.Fatalf("raw idempotency key was not safely reduced: %q", first.Intent.IdempotencyKeyHash)
 	}
 	replayed, err := RecordAssetDiscoveryNotebookDistributionIntent(store, draft, []AssetDiscoveryNotebookDistributionIntentItemSnapshot{items[1], items[0]})

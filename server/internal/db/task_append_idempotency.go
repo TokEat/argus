@@ -1,9 +1,6 @@
 package db
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,15 +75,13 @@ func FindTaskAppendIdempotencyTx(tx *gorm.DB, tenantID, projectID, rootTaskID, o
 	if tx == nil {
 		return record, false, errors.New("task append idempotency transaction is unavailable")
 	}
-	for _, value := range []string{tenantID, projectID, rootTaskID, operatorID, operation} {
-		if strings.TrimSpace(value) == "" || strings.TrimSpace(value) != value || len(value) > 1024 {
-			return record, false, errors.New("task append idempotency scope fields are required")
-		}
+	if err := ValidateNonBlankBoundedStrings(1024, errors.New("task append idempotency scope fields are required"), tenantID, projectID, rootTaskID, operatorID, operation); err != nil {
+		return record, false, err
 	}
-	if len(operation) > 64 || !validTaskAppendIdempotencyKey(idempotencyKey) {
+	if len(operation) > 64 || !ValidIdempotencyKey(idempotencyKey) {
 		return record, false, errors.New("invalid task append idempotency key or operation")
 	}
-	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, operatorID, operation, taskAppendIdempotencyHash(idempotencyKey)).First(&record).Error
+	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, operatorID, operation, SHA256Hex(idempotencyKey)).First(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return TaskAppendIdempotency{}, false, nil
 	}
@@ -107,14 +102,14 @@ func LookupTaskAppendIdempotencyTx(tx *gorm.DB, tenantID, projectID, rootTaskID,
 		return result, err
 	}
 	var record TaskAppendIdempotency
-	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, operatorID, operation, taskAppendIdempotencyHash(idempotencyKey)).First(&record).Error
+	err := tx.Where("tenant_id = ? AND project_id = ? AND root_task_id = ? AND operator_id = ? AND operation = ? AND idempotency_key_hash = ?", tenantID, projectID, rootTaskID, operatorID, operation, SHA256Hex(idempotencyKey)).First(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return result, nil
 	}
 	if err != nil {
 		return result, fmt.Errorf("lookup task append idempotency: %w", err)
 	}
-	if !constantTimeEqualTaskAppend(record.RequestHash, requestHash) {
+	if !ConstantTimeEqual(record.RequestHash, requestHash) {
 		return result, ErrTaskAppendIdempotencyConflict
 	}
 	return TaskAppendIdempotencyRecordResult{Record: record, Replayed: true}, nil
@@ -134,7 +129,7 @@ func RecordTaskAppendIdempotencyTx(tx *gorm.DB, draft TaskAppendIdempotencyDraft
 	attemptIDs, _ := json.Marshal(draft.AttemptIDs)
 	candidate := TaskAppendIdempotency{
 		SchemaVersion: TaskAppendIdempotencySchemaVersion, TenantID: draft.TenantID, ProjectID: draft.ProjectID, RootTaskID: draft.RootTaskID,
-		OperatorID: draft.OperatorID, Operation: draft.Operation, IdempotencyKeyHash: taskAppendIdempotencyHash(draft.IdempotencyKey), RequestHash: draft.RequestHash,
+		OperatorID: draft.OperatorID, Operation: draft.Operation, IdempotencyKeyHash: SHA256Hex(draft.IdempotencyKey), RequestHash: draft.RequestHash,
 		Outcome: draft.Outcome, ConfigVersion: draft.ConfigVersion, ConfigHash: draft.ConfigHash, RuleVersion: draft.RuleVersion,
 		BeforeStatus: draft.BeforeStatus, AfterStatus: draft.AfterStatus, BatchIDs: string(batchIDs), AttemptIDs: string(attemptIDs),
 		RequestedTargets: draft.RequestedTargets, NewTargets: draft.NewTargets, DuplicateTargets: draft.DuplicateTargets,
@@ -169,12 +164,10 @@ func validateTaskAppendIdempotencyLookup(tenantID, projectID, rootTaskID, operat
 }
 
 func validateTaskAppendIdempotencyDraft(d TaskAppendIdempotencyDraft) error {
-	for _, value := range []string{d.TenantID, d.ProjectID, d.RootTaskID, d.OperatorID, d.Operation, d.Outcome, d.RuleVersion, d.BeforeStatus, d.AfterStatus} {
-		if strings.TrimSpace(value) == "" || strings.TrimSpace(value) != value || len(value) > 1024 {
-			return errors.New("task append idempotency scope and outcome fields are required")
-		}
+	if err := ValidateNonBlankBoundedStrings(1024, errors.New("task append idempotency scope and outcome fields are required"), d.TenantID, d.ProjectID, d.RootTaskID, d.OperatorID, d.Operation, d.Outcome, d.RuleVersion, d.BeforeStatus, d.AfterStatus); err != nil {
+		return err
 	}
-	if len(d.Operation) > 64 || len(d.Outcome) > 16 || len(d.BeforeStatus) > 64 || len(d.AfterStatus) > 64 || !validTaskAppendIdempotencyKey(d.IdempotencyKey) || !validTaskAppendIdempotencyHash(d.RequestHash) || !validTaskAppendIdempotencyHash(d.ConfigHash) {
+	if len(d.Operation) > 64 || len(d.Outcome) > 16 || len(d.BeforeStatus) > 64 || len(d.AfterStatus) > 64 || !ValidIdempotencyKey(d.IdempotencyKey) || !ValidSHA256Hex(d.RequestHash) || !ValidSHA256Hex(d.ConfigHash) {
 		return errors.New("invalid task append idempotency hashes or operation")
 	}
 	if d.Outcome != "appended" && d.Outcome != "unchanged" {
@@ -192,45 +185,9 @@ func validateTaskAppendIdempotencyDraft(d TaskAppendIdempotencyDraft) error {
 		return errors.New("inconsistent task append idempotency outcome")
 	}
 	for _, ids := range [][]string{d.BatchIDs, d.AttemptIDs} {
-		seen := make(map[string]struct{}, len(ids))
-		for _, id := range ids {
-			if strings.TrimSpace(id) == "" || strings.TrimSpace(id) != id || len(id) > 1024 {
-				return errors.New("invalid task append object id")
-			}
-			if _, ok := seen[id]; ok {
-				return errors.New("duplicate task append object id")
-			}
-			seen[id] = struct{}{}
+		if err := ValidateUniqueBoundedIDs(1024, errors.New("invalid task append object id"), errors.New("duplicate task append object id"), ids); err != nil {
+			return err
 		}
 	}
 	return nil
-}
-
-func validTaskAppendIdempotencyKey(key string) bool {
-	if len(key) < 1 || len(key) > 128 {
-		return false
-	}
-	for _, r := range key {
-		if r < 0x21 || r > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-func validTaskAppendIdempotencyHash(value string) bool {
-	if len(value) != 64 || strings.ToLower(value) != value {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
-}
-
-func taskAppendIdempotencyHash(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
-
-func constantTimeEqualTaskAppend(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }

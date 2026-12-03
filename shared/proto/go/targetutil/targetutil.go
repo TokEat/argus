@@ -5,6 +5,7 @@
 package targetutil
 
 import (
+	"net"
 	"net/url"
 	"strings"
 )
@@ -32,7 +33,10 @@ func NormalizeTarget(raw string) string {
 				}
 			}
 			if port != "" {
-				return u.Scheme + "://" + host + ":" + port
+				return u.Scheme + "://" + net.JoinHostPort(host, port)
+			}
+			if strings.Contains(host, ":") {
+				return u.Scheme + "://[" + host + "]"
 			}
 			return u.Scheme + "://" + host
 		}

@@ -401,7 +401,24 @@ func backupConfigDir(configDir, backupRoot string) error {
 	return nil
 }
 
+func rejectSymlink(pathValue string) error {
+	info, err := os.Lstat(pathValue)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", pathValue, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to replace symlink %s", pathValue)
+	}
+	return nil
+}
+
 func replaceFile(src, dst string) error {
+	if err := rejectSymlink(dst); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("create parent dir for %s: %w", dst, err)
 	}
@@ -428,6 +445,9 @@ func replaceFile(src, dst string) error {
 }
 
 func replaceDir(src, dst string) error {
+	if err := rejectSymlink(dst); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("create parent dir for %s: %w", dst, err)
 	}
@@ -474,6 +494,9 @@ func writeManifest(configDir string, manifest RulePackageManifest) error {
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if err := rejectSymlink(path); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create parent dir for %s: %w", path, err)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/TokEat/argus/server/internal/db"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // CapabilityTag is advertised by Agents that understand the sealed
@@ -202,14 +203,10 @@ func StoreCache(store *gorm.DB, domain string, subdomains, sources []string, now
 		CollectedAt: now,
 		ExpiresAt:   now.Add(ttl),
 	}
-	return store.Where("domain = ?", entry.Domain).
-		Assign(map[string]interface{}{
-			"subdomains":   entry.Subdomains,
-			"sources":      entry.Sources,
-			"collected_at": entry.CollectedAt,
-			"expires_at":   entry.ExpiresAt,
-		}).
-		FirstOrCreate(&entry).Error
+	return store.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "domain"}},
+		DoUpdates: clause.AssignmentColumns([]string{"subdomains", "sources", "collected_at", "expires_at"}),
+	}).Create(&entry).Error
 }
 
 // Worker drains pending collection jobs, releases their held attempts back

@@ -1,41 +1,35 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     Alert,
     App,
     AutoComplete,
     Button,
     Card,
-    Descriptions,
-    Drawer,
     Empty,
     Input,
     Select,
     Space,
     Table,
     Tag,
-    Tooltip,
     Typography,
 } from 'antd';
-import {
-    CopyOutlined,
-    DownloadOutlined,
-    EyeOutlined,
-    GlobalOutlined,
-    LinkOutlined,
-    ReloadOutlined,
-    SearchOutlined,
-} from '@ant-design/icons';
+import { DownloadOutlined, EyeOutlined, GlobalOutlined, LinkOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { listProjects } from '../services/api';
 import { canAccessRole } from '../utils/auth';
+import { getActiveProjectId, setActiveProjectId } from '../utils/session';
 import {
+    archiveProjectAssetDiscoveryNotebookItems,
     exportProjectAssetDiscoveryQuery,
     getProjectAssetDiscoveryQuery,
-    archiveProjectAssetDiscoveryNotebookItems,
     listProjectAssetDiscoveryQueries,
     queryProjectAssetDiscovery,
 } from '../features/assetDiscovery/api';
+import AssetDiscoveryDetailDrawer, {
+    ASSET_DISCOVERY_PROVIDER_COLOR,
+    assetCSVText,
+} from '../features/assetDiscovery/AssetDiscoveryDetailDrawer';
 import NotebookDistributionPreview from '../features/assetDiscovery/NotebookDistributionPreview';
 import {
     appendAssetDiscoveryField,
@@ -51,60 +45,10 @@ const providerOptions: { label: string; value: API.AssetDiscoveryProvider }[] = 
     { label: 'Quake', value: 'quake' },
 ];
 
-const providerColor: Record<string, string> = {
-    fofa: 'blue',
-    hunter: 'cyan',
-    quake: 'purple',
-};
-
 const queryPlaceholders: Record<API.AssetDiscoveryProvider, string> = {
     fofa: '例如：domain="example.com"',
     hunter: '例如：domain="example.com"',
     quake: '例如：domain:"example.com"',
-};
-
-const monoFont = "'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace";
-
-/** 状态码配色：2xx 绿 / 3xx 蓝 / 4xx 橙 / 5xx 红。 */
-const statusCodeMeta = (code?: number) => {
-    if (!code) return { text: '-', color: '#94a3b8' };
-    if (code < 300) return { text: String(code), color: '#10b981' };
-    if (code < 400) return { text: String(code), color: '#0ea5e9' };
-    if (code < 500) return { text: String(code), color: '#f59e0b' };
-    return { text: String(code), color: '#ef4444' };
-};
-
-/** 目标单元格主显：协议 + 主机（域名优先）+ 端口，一行等宽字体。 */
-const assetTargetText = (record: API.AssetDiscoveryQueryAsset): string => {
-    const host = record.domain || record.target;
-    if (!host) return '-';
-    const protocol = record.protocol ? `${record.protocol}://` : '';
-    return `${protocol}${host}:${record.port}`;
-};
-
-const csvEscape = (value: unknown): string => {
-    const text = value === undefined || value === null ? '' : String(value);
-    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-};
-
-const assetCSVText = (records: API.AssetDiscoveryQueryAsset[]): string => {
-    const header = ['目标', '协议', '域名', 'IP 地址', '端口', '状态码', '站点标题', '供应商', 'ICP', '国家', '城市', '来源', '观察时间'];
-    const lines = records.map((asset) => [
-        asset.target,
-        asset.protocol,
-        asset.domain,
-        asset.ip,
-        asset.port,
-        asset.status_code,
-        asset.title,
-        asset.company,
-        asset.icp,
-        asset.country,
-        asset.city,
-        asset.source,
-        asset.observed_at,
-    ].map(csvEscape).join(','));
-    return [header.map(csvEscape).join(','), ...lines].join('\n');
 };
 
 const AssetDiscovery: React.FC = () => {
@@ -178,10 +122,10 @@ const AssetDiscovery: React.FC = () => {
             const result = await listProjects();
             const available = result || [];
             setProjects(available);
-            const remembered = localStorage.getItem('active_project_id') || '';
+            const remembered = getActiveProjectId();
             const nextProject = available.some((project) => project.ID === remembered) ? remembered : available[0]?.ID || '';
             setProjectId(nextProject);
-            if (nextProject) localStorage.setItem('active_project_id', nextProject);
+            if (nextProject) setActiveProjectId(nextProject);
         } catch (error) {
             message.error(typeof error === 'string' ? error : '加载项目失败');
         } finally {
@@ -238,7 +182,7 @@ const AssetDiscovery: React.FC = () => {
         setArchiving(false);
         setSelectedAssetIds([]);
         setProjectId(nextProjectId);
-        localStorage.setItem('active_project_id', nextProjectId);
+        setActiveProjectId(nextProjectId);
         setHistoryPage(1);
         setDetailOpen(false);
     };
@@ -248,10 +192,13 @@ const AssetDiscovery: React.FC = () => {
         if (!projectId || !normalizedExpression || !canQuery) return;
         const requestID = ++queryRequest.current;
         detailRequest.current += 1;
+        setDetailLoading(false);
         const requestedProjectId = projectId;
         setQuerying(true);
         try {
-            const result = await queryProjectAssetDiscovery(requestedProjectId, queryProvider, normalizedExpression, { page: 1 });
+            const result = await queryProjectAssetDiscovery(requestedProjectId, queryProvider, normalizedExpression, {
+                page: 1,
+            });
             if (requestID !== queryRequest.current) return;
             setPreview(result);
             setSelectedQuery(null);
@@ -318,6 +265,8 @@ const AssetDiscovery: React.FC = () => {
         setDetailOpen(true);
         void loadDetail(query, 1, detailPageSize);
     };
+
+    const visibleAssets = preview?.assets || detail?.assets || [];
 
     const handleExportVisibleAssets = () => {
         if (!visibleAssets.length) return;
@@ -400,7 +349,7 @@ const AssetDiscovery: React.FC = () => {
             title: '来源',
             dataIndex: 'provider',
             width: 100,
-            render: (value: string) => <Tag color={providerColor[value] || 'default'}>{value.toUpperCase()}</Tag>,
+            render: (value: string) => <Tag color={ASSET_DISCOVERY_PROVIDER_COLOR[value] || 'default'}>{value.toUpperCase()}</Tag>,
         },
         {
             title: '查询表达式',
@@ -442,86 +391,6 @@ const AssetDiscovery: React.FC = () => {
         },
     ];
 
-    const assetColumns = useMemo<ColumnsType<API.AssetDiscoveryQueryAsset>>(() => [
-        { title: '#', dataIndex: 'position', width: 44, align: 'center', render: (value: number | undefined) => value === undefined ? '-' : value + 1 },
-        {
-            title: '目标',
-            key: 'target',
-            width: 230,
-            render: (_, record) => (
-                <Text
-                    style={{ fontFamily: monoFont, fontSize: 12, fontWeight: 600, color: '#1e293b', display: 'block' }}
-                    ellipsis={{ tooltip: assetTargetText(record) }}
-                >
-                    {assetTargetText(record)}
-                </Text>
-            ),
-        },
-        {
-            title: 'IP 地址',
-            dataIndex: 'ip',
-            width: 128,
-            render: (value?: string) => value
-                ? <Text style={{ fontFamily: monoFont, fontSize: 12, color: '#475569' }}>{value}</Text>
-                : <Text type="secondary" style={{ fontSize: 12 }}>-</Text>,
-        },
-        {
-            title: '端口',
-            dataIndex: 'port',
-            width: 58,
-            align: 'center',
-            render: (value: number) => <Text style={{ fontFamily: monoFont, fontSize: 12 }}>{value}</Text>,
-        },
-        {
-            title: '站点标题',
-            dataIndex: 'title',
-            width: 240,
-            render: (value?: string) => value
-                ? <Text ellipsis={{ tooltip: value }} style={{ fontSize: 12, color: '#334155', display: 'block' }}>{value}</Text>
-                : <Text type="secondary" style={{ fontSize: 12 }}>-</Text>,
-        },
-        {
-            title: '状态码',
-            dataIndex: 'status_code',
-            width: 64,
-            align: 'center',
-            render: (value?: number) => <Text style={{ fontSize: 12, fontFamily: monoFont, color: statusCodeMeta(value).color, fontWeight: 600 }}>{statusCodeMeta(value).text}</Text>,
-        },
-        {
-            title: '供应商',
-            key: 'vendor',
-            width: 180,
-            render: (_, record) => (
-                <Space size={4}>
-                    {record.company
-                        ? <Text ellipsis={{ tooltip: record.company }} style={{ fontSize: 12, color: '#334155', maxWidth: 96, display: 'block' }}>{record.company}</Text>
-                        : <Text type="secondary" style={{ fontSize: 12 }}>-</Text>}
-                    <Tag color={providerColor[record.source] || 'default'} style={{ fontSize: 11, marginInlineEnd: 0 }}>{record.source.toUpperCase()}</Tag>
-                </Space>
-            ),
-        },
-        {
-            title: '操作',
-            key: 'action',
-            width: 88,
-            render: (_, record) => (
-                <Tooltip title="复制完整目标">
-                    <Button type="link" size="small" style={{ padding: 0, fontSize: 12 }} icon={<CopyOutlined />} onClick={() => handleCopyTarget(record.target)}>
-                        复制
-                    </Button>
-                </Tooltip>
-            ),
-        },
-    ], [handleCopyTarget]);
-
-    const visibleAssets = preview?.assets || detail?.assets || [];
-    const previewPageSize = preview?.page_size || 100;
-    const previewPageSizeOptions = preview?.provider === 'hunter' ? [100] : [100, 200, 500];
-    const previewTotal = preview
-        ? preview.has_more === false
-            ? preview.returned_count ?? preview.assets.length
-            : preview.provider_total || preview.assets.length
-        : 0;
     const currentProject = projects.find((project) => project.ID === projectId);
     const projectArchived = currentProject?.Status === 'archived';
     const canArchiveAssets = canQuery && !projectArchived && !preview && !!detail && !!selectedQuery;
@@ -654,7 +523,7 @@ const AssetDiscovery: React.FC = () => {
                                         icon={<SearchOutlined />}
                                         loading={querying}
                                         disabled={!projectId || !expression.trim()}
-                                        onClick={handleRunQuery}
+                                        onClick={() => void handleRunQuery()}
                                     >
                                         开始测绘
                                     </Button>
@@ -711,138 +580,48 @@ const AssetDiscovery: React.FC = () => {
                         />
                     </Card>
 
-                    <Card
-                        title="测绘笔记本"
-                        style={{ marginTop: 16 }}
-                    >
-                        <NotebookDistributionPreview key={`${projectId}:${notebookReload}`} projectId={projectId} projectName={currentProject?.Name} enabled={canQuery && !projectArchived} message={message} />
+                    <Card title="测绘笔记本" style={{ marginTop: 16 }}>
+                        <NotebookDistributionPreview
+                            key={`${projectId}:${notebookReload}`}
+                            projectId={projectId}
+                            projectName={currentProject?.Name}
+                            enabled={canQuery && !projectArchived}
+                            message={message}
+                        />
                     </Card>
                 </>
             )}
 
-            <Drawer
-                title={preview ? '本次测绘结果' : '历史测绘明细'}
-                width="min(1100px, 94vw)"
+            <AssetDiscoveryDetailDrawer
                 open={detailOpen}
                 onClose={() => setDetailOpen(false)}
-                destroyOnHidden
-                extra={(
-                    <Space>
-                        <Button
-                            size="small"
-                            icon={<DownloadOutlined />}
-                            disabled={visibleAssets.length === 0}
-                            onClick={handleExportVisibleAssets}
-                        >
-                            导出结果
-                        </Button>
-                        {!preview && selectedQuery && (
-                            <Button
-                                size="small"
-                                icon={<DownloadOutlined />}
-                                loading={exportingQueryId === selectedQuery.id}
-                                onClick={() => void handleExportQuery(selectedQuery)}
-                            >
-                                导出快照
-                            </Button>
-                        )}
-                    </Space>
-                )}
-            >
-                {detailLoading ? (
-                    <Table loading columns={assetColumns} dataSource={[]} pagination={false} />
-                ) : (
-                    <>
-                        <Descriptions size="small" bordered column={{ xs: 1, sm: 2, md: 3 }} style={{ marginBottom: 16 }}>
-                            <Descriptions.Item label="来源">{(preview?.provider || selectedQuery?.provider || '-').toUpperCase()}</Descriptions.Item>
-                            <Descriptions.Item label="返回资产">{preview?.returned_count ?? preview?.assets.length ?? selectedQuery?.returned_count ?? 0}</Descriptions.Item>
-                            <Descriptions.Item label="Provider 总量">{preview?.provider_total ?? selectedQuery?.provider_total ?? 0}</Descriptions.Item>
-                            {!preview && <Descriptions.Item label="查询时间">{selectedQuery ? dayjs(selectedQuery.created_at).format('YYYY-MM-DD HH:mm:ss') : '-'}</Descriptions.Item>}
-                            {!preview && <Descriptions.Item label="查询表达式" span={2}><Text code>{selectedQuery?.expression || '-'}</Text></Descriptions.Item>}
-                        </Descriptions>
-                        <Table
-                            rowKey={(record) => (record as API.AssetDiscoveryQueryHistoryAsset).id ?? `${record.position ?? 'preview'}:${record.target}`}
-                            columns={assetColumns}
-                            dataSource={visibleAssets}
-                            size="small"
-                            className="argus-adt-table"
-                            tableLayout="fixed"
-                            rowSelection={canArchiveAssets ? {
-                                selectedRowKeys: selectedAssetIds,
-                                onChange: (keys) => {
-                                    const nextIDs = keys.map(Number);
-                                    if (nextIDs.length > 100) message.warning('单次最多归档 100 条资产');
-                                    setSelectedAssetIds(nextIDs.slice(0, 100));
-                                },
-                                getCheckboxProps: (record) => {
-                                    const id = (record as API.AssetDiscoveryQueryHistoryAsset).id;
-                                    return { disabled: id === undefined || (selectedAssetIds.length >= 100 && !selectedAssetIds.includes(id)) };
-                                },
-                            } : undefined}
-                            expandable={{
-                                rowExpandable: (record) => Boolean(record.icp || record.country || record.city || record.company || record.observed_at),
-                                expandedRowRender: (record: API.AssetDiscoveryQueryAsset) => (
-                                    <Descriptions size="small" column={{ xs: 1, sm: 2, md: 4 }} style={{ maxWidth: 900, margin: '4px 0' }}>
-                                        <Descriptions.Item label="域名">{record.domain || '-'}</Descriptions.Item>
-                                        <Descriptions.Item label="ICP">{record.icp || '-'}</Descriptions.Item>
-                                        <Descriptions.Item label="国家">{record.country || '-'}</Descriptions.Item>
-                                        <Descriptions.Item label="城市">{record.city || '-'}</Descriptions.Item>
-                                        <Descriptions.Item label="公司">{record.company || '-'}</Descriptions.Item>
-                                        <Descriptions.Item label="来源">{record.source.toUpperCase()}</Descriptions.Item>
-                                        <Descriptions.Item label="观察时间">{record.observed_at || '-'}</Descriptions.Item>
-                                    </Descriptions>
-                                ),
-                            }}
-                            scroll={{ x: 1050 }}
-                            pagination={preview ? {
-                                current: preview.page || 1,
-                                pageSize: previewPageSize,
-                                total: previewTotal,
-                                showSizeChanger: previewPageSizeOptions.length > 1,
-                                pageSizeOptions: previewPageSizeOptions,
-                                showTotal: (total) => `共 ${total} 条结果`,
-                                onChange: (page, pageSize) => {
-                                    void loadPreviewPage(page, pageSize);
-                                },
-                            } : {
-                                current: detailPage,
-                                pageSize: detailPageSize,
-                                total: detail?.total || selectedQuery?.returned_count || 0,
-                                showSizeChanger: true,
-                                pageSizeOptions: [100, 200, 500],
-                                onChange: (page, pageSize) => {
-                                    if (!selectedQuery) return;
-                                    const nextPage = pageSize === detailPageSize ? page : 1;
-                                    setDetailPage(nextPage);
-                                    setDetailPageSize(pageSize);
-                                    void loadDetail(selectedQuery, nextPage, pageSize);
-                                },
-                            }}
-                            locale={{ emptyText: '本次查询没有返回规范资产' }}
-                        />
-                        {canArchiveAssets && (
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 16 }}>
-                                <Text type="secondary">已选 {selectedAssetIds.length}/100</Text>
-                                <Button type="primary" disabled={selectedAssetIds.length === 0} loading={archiving} onClick={() => void handleArchiveAssets()}>
-                                    归档到笔记本
-                                </Button>
-                            </div>
-                        )}
-                    </>
-                )}
-            </Drawer>
-            <style>{`
-                /* 测绘结果表：参考引擎检索视图的紧凑行距 */
-                .argus-adt-table .ant-table-tbody > tr > td {
-                    padding: 3px 8px !important;
-                }
-                .argus-adt-table .ant-table-thead > tr > th {
-                    padding: 6px 8px !important;
-                }
-                .argus-adt-table .ant-table-row-expand-icon {
-                    margin-inline-end: 6px;
-                }
-            `}</style>
+                detailLoading={detailLoading}
+                preview={preview}
+                detail={detail}
+                selectedQuery={selectedQuery}
+                exportingQueryId={exportingQueryId}
+                canArchiveAssets={canArchiveAssets}
+                selectedAssetIds={selectedAssetIds}
+                onSelectAssetIds={(nextIDs) => {
+                    if (nextIDs.length > 100) message.warning('单次最多归档 100 条资产');
+                    setSelectedAssetIds(nextIDs.slice(0, 100));
+                }}
+                archiving={archiving}
+                onArchiveAssets={() => void handleArchiveAssets()}
+                onExportVisibleAssets={handleExportVisibleAssets}
+                onExportQuery={(query) => void handleExportQuery(query)}
+                onCopyTarget={handleCopyTarget}
+                detailPage={detailPage}
+                detailPageSize={detailPageSize}
+                onLoadPreviewPage={(page, pageSize) => void loadPreviewPage(page, pageSize)}
+                onLoadDetailPage={(page, pageSize) => {
+                    if (!selectedQuery) return;
+                    const nextPage = pageSize === detailPageSize ? page : 1;
+                    setDetailPage(nextPage);
+                    setDetailPageSize(pageSize);
+                    void loadDetail(selectedQuery, nextPage, pageSize);
+                }}
+            />
         </div>
     );
 };

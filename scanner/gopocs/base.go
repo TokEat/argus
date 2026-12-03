@@ -55,10 +55,6 @@ var PluginList = map[string]interface{}{
 	"ClickHouse-Scan":          ClickHouseScan,
 }
 
-func InitDictionaries() {
-	initDic()
-}
-
 func ReadBytes(conn net.Conn) (result []byte, err error) {
 	size := 4096
 	buf := make([]byte, size)
@@ -482,60 +478,7 @@ func emitOutput(info *structs.HostInfo, msg ddout.OutputMessage) {
 	ddout.FormatOutput(msg)
 }
 
-func readDict(name string) string {
-	bt, err := os.ReadFile(name)
-	if err != nil {
-		return ""
-	}
-	return string(bt)
-}
-
 func fileExists(filePath string) bool {
 	_, err := os.Stat(filePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false
-		}
-	}
-	return true
-}
-
-// initDic 初始化用于爆破的字典
-func initDic() {
-	basePath := "config/dict/"
-
-	if fileExists(basePath + "ftp.txt") {
-		ftpUserPasswdDict = readDict(basePath + "ftp.txt")
-	}
-	if fileExists(basePath + "mssql.txt") {
-		mssqlUserPasswdDict = readDict(basePath + "mssql.txt")
-	}
-	if fileExists(basePath + "mysql.txt") {
-		mysqlUserPasswdDict = readDict(basePath + "mysql.txt")
-	}
-	if fileExists(basePath + "oracle.txt") {
-		oracleUserPasswdDict = readDict(basePath + "oracle.txt")
-	}
-	if fileExists(basePath + "postgresql.txt") {
-		postgreSQLUserPasswdDict = readDict(basePath + "postgresql.txt")
-	}
-	if fileExists(basePath + "rdp.txt") {
-		rdpUserPasswdDict = readDict(basePath + "rdp.txt")
-	}
-	if fileExists(basePath + "redis.txt") {
-		redisUserPasswdDict = readDict(basePath + "redis.txt")
-	}
-	if fileExists(basePath + "smb.txt") {
-		smbUserPasswdDict = readDict(basePath + "smb.txt")
-	}
-	if fileExists(basePath + "ssh.txt") {
-		sshUserPasswdDict = readDict(basePath + "ssh.txt")
-	}
-	if fileExists(basePath + "telnet.txt") {
-		telnetUserPasswdDict = readDict(basePath + "telnet.txt")
-	}
-	if fileExists(basePath + "shirokeys.txt") {
-		ShiroKeys = readDict(basePath + "shirokeys.txt")
-	}
-
+	return err == nil
 }

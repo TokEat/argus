@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,14 +39,7 @@ type canonicalRiskValidationExecutionRequest struct {
 }
 
 func parseRiskValidationExecutionIdempotencyKey(header http.Header) (string, bool, error) {
-	values := header.Values("Idempotency-Key")
-	if len(values) == 0 {
-		return "", false, nil
-	}
-	if len(values) != 1 || !validTaskCreateIdempotencyKey(values[0]) {
-		return "", true, errInvalidRiskValidationExecutionIdempotencyKey
-	}
-	return values[0], true, nil
+	return parseIdempotencyKeyHeader(header, errInvalidRiskValidationExecutionIdempotencyKey)
 }
 
 func buildRiskValidationExecutionRequestHash(input canonicalRiskValidationExecutionRequest) (string, error) {
@@ -72,17 +63,11 @@ func buildRiskValidationExecutionRequestHash(input canonicalRiskValidationExecut
 		return riskValidationCandidateKey(selected[i].Endpoint, selected[i].PocFile, selected[i].PocContentHash) < riskValidationCandidateKey(selected[j].Endpoint, selected[j].PocFile, selected[j].PocContentHash)
 	})
 	input.Selected = selected
-	encoded, err := json.Marshal(input)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
+	return hashCanonicalJSON(input)
 }
 
 func riskValidationExecutionConfigHash(config string) string {
-	sum := sha256.Sum256([]byte(config))
-	return hex.EncodeToString(sum[:])
+	return db.SHA256Hex(config)
 }
 
 func riskValidationExecutionPOCSetHash(selected []riskValidationCandidate) string {

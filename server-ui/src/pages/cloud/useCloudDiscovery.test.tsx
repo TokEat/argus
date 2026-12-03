@@ -53,14 +53,14 @@ describe('useCloudDiscovery', () => {
         }));
 
         await act(async () => { await result.current.discover(account.id); });
-        expect(result.current.data.cheapest.region).toBe('cn-hangzhou');
+        expect(result.current.data?.cheapest?.region).toBe('cn-hangzhou');
 
         await act(async () => { await result.current.changeRegion('cn-shanghai'); });
 
-        expect(result.current.data.region).toBe('cn-shanghai');
-        expect(result.current.data.cheapest).toBeNull();
-        expect(result.current.data.recommendations).toEqual([]);
-        expect(result.current.data.instance_types[0].id).toBe('ecs.cn-shanghai');
+        expect(result.current.data?.region).toBe('cn-shanghai');
+        expect(result.current.data?.cheapest).toBeNull();
+        expect(result.current.data?.recommendations).toEqual([]);
+        expect(result.current.data?.instance_types?.[0]?.id).toBe('ecs.cn-shanghai');
         await act(async () => { await result.current.save(); });
         expect(apiMocks.autoConfigureCloudAccount).not.toHaveBeenCalled();
     });
@@ -102,7 +102,7 @@ describe('useCloudDiscovery', () => {
 
         expect(apiMocks.updateCloudAccountRegion).toHaveBeenCalledWith(unconfiguredAccount.id, 'cn-shanghai');
         expect(apiMocks.discoverCloudResources).toHaveBeenCalledWith(unconfiguredAccount.id, { region: 'cn-shanghai' });
-        expect(result.current.data.region).toBe('cn-shanghai');
+        expect(result.current.data?.region).toBe('cn-shanghai');
     });
 
     it('ignores a stale response when a newer region query finishes first', async () => {
@@ -143,9 +143,9 @@ describe('useCloudDiscovery', () => {
             await firstChange;
         });
 
-        expect(result.current.data.region).toBe('cn-beijing');
-        expect(result.current.data.images[0].id).toBe('image-cn-beijing');
-        expect(result.current.data.cheapest.region).toBe('cn-beijing');
+        expect(result.current.data?.region).toBe('cn-beijing');
+        expect(result.current.data?.images?.[0]?.id).toBe('image-cn-beijing');
+        expect(result.current.data?.cheapest?.region).toBe('cn-beijing');
         expect(result.current.form.getFieldValue('region')).toBe('cn-beijing');
         expect(result.current.form.getFieldValue('default_instance_type')).toBe('ecs.cn-beijing');
     });

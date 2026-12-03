@@ -91,13 +91,13 @@ func schemaTableSpecs() []schemaTableSpec {
 		},
 		{
 			Table:   "root_tasks",
-			Columns: []string{"project_id", "total_targets", "completed_targets", "status", "archived_at", "current_config_version", "dispatch_strategy"},
+			Columns: []string{"project_id", "total_targets", "completed_targets", "status", "archived_at", "current_config_version", "dispatch_strategy", "progress_done", "progress_rate"},
 			Indexes: []string{"idx_root_tasks_tenant_id", "idx_root_tasks_project_id", "idx_root_tasks_status", "idx_root_tasks_archived_at", "idx_root_tasks_scope_id"},
 		},
 		{
 			Table:   "sub_tasks",
-			Columns: []string{"project_id", "batch_id", "attempt_no", "parent_attempt_id", "trigger", "failure_reason", "agent_selector", "agent_selector_rules", "timeout_sec", "retry_count", "max_retry", "config_version", "rule_version", "started_at", "finished_at", "dispatch_strategy", "next_eligible_at", "routed_agent_id", "routed_at"},
-			Indexes: []string{"idx_sub_tasks_project_id", "idx_sub_tasks_root_task_id", "idx_sub_tasks_batch_id", "idx_sub_tasks_parent_attempt_id", "idx_sub_tasks_trigger", "idx_sub_tasks_status", "idx_sub_tasks_started_at", "idx_sub_tasks_finished_at", "idx_sub_tasks_scope_attempt_id", "idx_sub_tasks_scope_attempt_agent_id"},
+			Columns: []string{"project_id", "batch_id", "attempt_no", "parent_attempt_id", "trigger", "failure_reason", "agent_selector", "agent_selector_rules", "timeout_sec", "retry_count", "max_retry", "config_version", "rule_version", "started_at", "finished_at", "dispatch_strategy", "next_eligible_at", "routed_agent_id", "routed_at", "progress_done", "progress_total", "progress_updated_at", "progress_rate", "progress_eta_ms"},
+			Indexes: []string{"idx_sub_tasks_project_id", "idx_sub_tasks_root_task_id", "idx_sub_tasks_batch_id", "idx_sub_tasks_parent_attempt_id", "idx_sub_tasks_trigger", "idx_sub_tasks_status", "idx_sub_tasks_started_at", "idx_sub_tasks_finished_at", "idx_sub_tasks_scope_attempt_id", "idx_sub_tasks_scope_attempt_agent_id", "idx_sub_tasks_dispatch", "idx_sub_tasks_routed_agent", "idx_sub_tasks_progress_updated"},
 		},
 		{
 			Table:   "task_batches",
@@ -369,6 +369,16 @@ func schemaTableSpecs() []schemaTableSpec {
 			Table:   "ai_tool_invocations",
 			Columns: []string{"tenant_id", "user_id", "module", "tool_name", "args_summary", "agent_id", "target_url", "duration_ms", "status", "error_summary", "created_at"},
 			Indexes: []string{"idx_ai_tool_invocations_tenant_id", "idx_ai_tool_invocations_user_id", "idx_ai_tool_invocations_module", "idx_ai_tool_invocations_tool_name", "idx_ai_tool_invocations_status"},
+		},
+		{
+			Table:   "crawl_site_candidates",
+			Columns: []string{"id", "tenant_id", "project_id", "task_id", "root_task_id", "source_url", "url", "scheme", "host", "port", "link_context", "site_type", "dedupe_hash", "ai_control", "ai_status", "ai_confidence", "ai_reason", "asset_promoted", "created_at", "updated_at"},
+			Indexes: []string{"idx_crawlsite_dedupe", "idx_crawlsite_project", "idx_crawlsite_task", "idx_crawlsite_root_task", "idx_crawlsite_host", "idx_crawlsite_status", "idx_crawlsite_sitetype"},
+		},
+		{
+			Table:   "sensitive_findings",
+			Columns: []string{"id", "tenant_id", "project_id", "task_id", "root_task_id", "source_url", "host", "kind", "value", "snippet", "context", "dedupe_hash", "ai_control", "ai_status", "ai_confidence", "ai_reason", "created_at", "updated_at"},
+			Indexes: []string{"idx_sensitive_dedupe", "idx_sensitive_project", "idx_sensitive_task", "idx_sensitive_root_task", "idx_sensitive_host", "idx_sensitive_kind", "idx_sensitive_status"},
 		},
 		{
 			Table:   "mcp_tool_invocations",

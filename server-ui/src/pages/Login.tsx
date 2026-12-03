@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Form, Input, Button, App, ConfigProvider, theme } from 'antd';
 import { UserOutlined, LockOutlined } from '@ant-design/icons';
 import { login } from '../services/api';
+import { setAuthSession } from '../utils/session';
 import argusLogoMark from '../assets/brand/argus-logo-mark.svg';
 import NetworkCanvas from '../components/NetworkCanvas';
 
@@ -170,9 +171,7 @@ const Login: React.FC = () => {
             });
             // 1) 先清理可能存在的旧 token；2) 写入新 token；3) 硬刷新 SPA 让组件重新 mount，
             // 此时所有首批接口的 request 拦截器读到的都是新 token，不会出现并发 401。
-            localStorage.removeItem('token');
-            localStorage.setItem('token', result.token);
-            localStorage.setItem('tenant_id', values.tenant_id);
+            setAuthSession(result.token, values.tenant_id);
             message.success('登录成功');
             window.location.href = '/dashboard';
         } catch (error: unknown) {

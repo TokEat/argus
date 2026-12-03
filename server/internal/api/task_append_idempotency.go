@@ -1,8 +1,6 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -33,14 +31,7 @@ type canonicalTaskAppendRequest struct {
 }
 
 func parseTaskAppendIdempotencyKey(header http.Header) (string, bool, error) {
-	values := header.Values("Idempotency-Key")
-	if len(values) == 0 {
-		return "", false, nil
-	}
-	if len(values) != 1 || !validTaskCreateIdempotencyKey(values[0]) {
-		return "", true, errInvalidTaskAppendIdempotencyKey
-	}
-	return values[0], true, nil
+	return parseIdempotencyKeyHeader(header, errInvalidTaskAppendIdempotencyKey)
 }
 
 func buildTaskAppendRequestHash(input canonicalTaskAppendRequest) (string, error) {
@@ -61,12 +52,7 @@ func buildTaskAppendRequestHash(input canonicalTaskAppendRequest) (string, error
 	}
 	input.Targets = targets
 	sort.Strings(input.Targets)
-	encoded, err := json.Marshal(input)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
+	return hashCanonicalJSON(input)
 }
 
 func taskAppendReplayDispatchCounts(tx *gorm.DB, record db.TaskAppendIdempotency) (int, int, error) {

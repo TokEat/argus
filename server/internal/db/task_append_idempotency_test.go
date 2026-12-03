@@ -42,7 +42,7 @@ func TestRecordAndLookupTaskAppendIdempotencyReplayAndConflict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("record: %v", err)
 	}
-	if first.Replayed || first.Record.ID == 0 || first.Record.IdempotencyKeyHash == draft.IdempotencyKey || !validTaskAppendIdempotencyHash(first.Record.IdempotencyKeyHash) {
+	if first.Replayed || first.Record.ID == 0 || first.Record.IdempotencyKeyHash == draft.IdempotencyKey || !ValidSHA256Hex(first.Record.IdempotencyKeyHash) {
 		t.Fatalf("unexpected first record: %#v", first)
 	}
 	replayDraft := draft

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, AutoComplete, Button, Space, Tag, Popconfirm, Modal, Input, Table, Empty, App, Form, Segmented, Tooltip } from 'antd';
 import { ProCard } from '@ant-design/pro-components';
 import {
@@ -55,7 +55,7 @@ const DirConfig: React.FC = () => {
     const navigate = useNavigate();
     const canManageRules = canAccessRole('admin');
 
-    const fetchData = async () => {
+    const fetchData = useCallback(async () => {
         setLoading(true);
         try {
             const [fps, wfs, dirs] = await Promise.all([
@@ -72,9 +72,9 @@ const DirConfig: React.FC = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [message]);
 
-    useEffect(() => { fetchData(); }, []);
+    useEffect(() => { void fetchData(); }, [fetchData]);
 
     useAutoContext({
         fingerprint_dictionary: {

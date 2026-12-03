@@ -1,0 +1,564 @@
+package api
+
+import (
+	"bytes"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/TokEat/argus/server/internal/db"
+	"github.com/TokEat/argus/server/internal/storage"
+	"github.com/TokEat/argus/shared/proto/go/scanplan"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+// HostProfile 以主机(IP/域名)为单位聚合的画像
+type HostProfile struct {
+	Host             string              `json:"host"`
+	Ports            []PortInfo          `json:"ports"`
+	Assets           []db.Asset          `json:"assets"`
+	Fingerprints     []db.FingerprintHit `json:"fingerprints"`
+	Vulns            []db.Vulnerability  `json:"vulns"`
+	AssetCount       int64               `json:"asset_count"`
+	FingerprintCount int64               `json:"fingerprint_count"`
+	VulnCount        int64               `json:"vuln_count"`
+}
+
+// PortInfo 是某主机上一个端口的聚合视图：跨阶段（PortScan/Nmap/Web 等）按端口号
+// 合并成一行。Transport/StatusCode 从 Asset.Service（如 "http/200"）派生。
+type PortInfo struct {
+	Port       int      `json:"port"`
+	Transport  string   `json:"transport"`   // 应用协议/方案: http/https/tcp/...
+	Service    string   `json:"service"`     // 合并后的最佳 Service 原值, 如 http/200
+	StatusCode int      `json:"status_code"` // HTTP 状态码, 未知=0
+	Title      string   `json:"title"`
+	URL        string   `json:"url"`
+	Stages     []string `json:"stages"`    // 去重保序的阶段标签, 如 ["PortScan","Nmap","Web"]
+	AssetIDs   []uint   `json:"asset_ids"` // 该端口贡献的 Asset.ID（前端详情抽屉过滤用）
+}
+
+// resolvePortForAsset 从 Asset.Port 或 Target 字符串解析端口号，解析失败返回 0。
+func resolvePortForAsset(a db.Asset) int {
+	if a.Port != 0 {
+		return a.Port
+	}
+	if a.Target == "" {
+		return 0
+	}
+	if u, err := url.Parse(a.Target); err == nil && u.Port() != "" {
+		if pv, e := strconv.Atoi(u.Port()); e == nil {
+			return pv
+		}
+	}
+	if _, portStr, err := net.SplitHostPort(a.Target); err == nil {
+		if pv, e := strconv.Atoi(portStr); e == nil {
+			return pv
+		}
+	}
+	return 0
+}
+
+// wellKnownPortTransports 兜底：Service/URL 都拿不到协议时按知名端口推断。
+var wellKnownPortTransports = map[int]string{
+	80: "http", 81: "http", 8080: "http", 8081: "http", 8000: "http",
+	8888: "http", 8008: "http", 8088: "http", 8090: "http",
+	443: "https", 8443: "https", 4443: "https",
+	53: "dns", 22: "ssh", 21: "ftp", 25: "smtp", 110: "pop3", 143: "imap",
+	3306: "mysql", 5432: "postgres", 6379: "redis", 27017: "mongodb",
+}
+
+// parseService 从 Asset.Service（如 "http/200"）拆出应用协议与 HTTP 状态码。
+// 状态码仅当第二段能解析为 100–599 的整数时采纳。拿不到协议时按
+// URL scheme → 知名端口 → "tcp" 兜底。
+func parseService(a db.Asset) (transport string, statusCode int) {
+	service := strings.TrimSpace(a.Service)
+	parts := strings.SplitN(service, "/", 2)
+	transport = strings.ToLower(strings.TrimSpace(parts[0]))
+	if len(parts) == 2 {
+		if code, err := strconv.Atoi(strings.TrimSpace(parts[1])); err == nil && code >= 100 && code <= 599 {
+			statusCode = code
+		}
+	}
+	if transport != "" {
+		return transport, statusCode
+	}
+	if a.URL != "" {
+		if u, err := url.Parse(a.URL); err == nil && u.Scheme != "" {
+			return strings.ToLower(u.Scheme), statusCode
+		}
+	}
+	if tk, ok := wellKnownPortTransports[a.Port]; ok {
+		return tk, statusCode
+	}
+	if port := resolvePortForAsset(a); port != 0 {
+		if tk, ok := wellKnownPortTransports[port]; ok {
+			return tk, statusCode
+		}
+	}
+	return "tcp", statusCode
+}
+
+// serviceRank 给 Service 质量打分：有状态码 > 仅有协议 > 空，用于合并择优。
+func serviceRank(service string) int {
+	parts := strings.SplitN(strings.TrimSpace(service), "/", 2)
+	if len(parts) == 2 {
+		if code, err := strconv.Atoi(strings.TrimSpace(parts[1])); err == nil && code >= 100 && code <= 599 {
+			return 3
+		}
+	}
+	if strings.TrimSpace(parts[0]) != "" {
+		return 2
+	}
+	return 1
+}
+
+// extractHost 从 target 字符串中提取主机部分 (IP 或域名)
+// 支持格式: "1.2.3.4:80", "http://example.com:8080", "example.com"
+func extractHost(target string) string {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return target
+	}
+	// URL 格式
+	if strings.Contains(target, "://") {
+		if u, err := url.Parse(target); err == nil && u.Host != "" {
+			return u.Hostname()
+		}
+	}
+	// IP:Port 或 IP:Port:Extra 格式
+	if host, _, err := net.SplitHostPort(target); err == nil {
+		return host
+	}
+	// 可能是 IP:Port:Proto 三段式
+	parts := strings.Split(target, ":")
+	if len(parts) >= 2 {
+		if ip := net.ParseIP(parts[0]); ip != nil {
+			return parts[0]
+		}
+	}
+	return target
+}
+
+func getProfiles(c *gin.Context) {
+	tenantID := currentTenantID(c)
+	page := 1
+	pageSize := 20
+	if p := c.Query("page"); p != "" {
+		if v, err := strconv.Atoi(p); err == nil && v > 0 {
+			page = v
+		}
+	}
+	if ps := c.Query("page_size"); ps != "" {
+		if v, err := strconv.Atoi(ps); err == nil && v > 0 && v <= 200 {
+			pageSize = v
+		}
+	}
+
+	// 步骤 1: 获取所有去重 target 值用于提取 host
+	var allTargets []string
+	tq := db.DB.Model(&db.Asset{}).Select("DISTINCT target")
+	if tenantID != "" {
+		tq = tq.Where("tenant_id = ?", tenantID)
+	}
+	tq, _ = applyProjectScope(c, tq, "project_id")
+	if search := c.Query("search"); search != "" {
+		tq = tq.Where("target LIKE ?", "%"+search+"%")
+	}
+	tq.Pluck("target", &allTargets)
+
+	// 步骤 2: 在 Go 层按 host 聚合, 建立 host → targets 映射
+	hostTargetsMap := make(map[string][]string)
+	for _, t := range allTargets {
+		h := extractHost(t)
+		hostTargetsMap[h] = append(hostTargetsMap[h], t)
+	}
+
+	// 收集所有 host 并排序
+	allHosts := make([]string, 0, len(hostTargetsMap))
+	for h := range hostTargetsMap {
+		allHosts = append(allHosts, h)
+	}
+	sort.Strings(allHosts)
+
+	totalHosts := len(allHosts)
+
+	// 分页
+	start := (page - 1) * pageSize
+	if start >= totalHosts {
+		c.JSON(http.StatusOK, gin.H{"data": []HostProfile{}, "page": page, "page_size": pageSize, "total": totalHosts})
+		return
+	}
+	end := start + pageSize
+	if end > totalHosts {
+		end = totalHosts
+	}
+	pagedHosts := allHosts[start:end]
+
+	// 收集当前页所有 host 对应的 targets
+	var pagedTargets []string
+	for _, h := range pagedHosts {
+		pagedTargets = append(pagedTargets, hostTargetsMap[h]...)
+	}
+	if len(pagedTargets) == 0 {
+		c.JSON(http.StatusOK, gin.H{"data": []HostProfile{}, "page": page, "page_size": pageSize, "total": totalHosts})
+		return
+	}
+
+	// 步骤 3: 批量查询关联数据（含租户隔离 + 项目隔离），限制单页详情数量避免 OOM
+	const profileDetailLimit = 1000
+
+	type targetCount struct {
+		Target string
+		Count  int64
+	}
+
+	countByTarget := func(model interface{}, targets []string) map[string]int64 {
+		q := db.DB.Model(model).Select("target, COUNT(*) as count").Where("target IN ?", targets)
+		if tenantID != "" {
+			q = q.Where("tenant_id = ?", tenantID)
+		}
+		q, _ = applyProjectScope(c, q, "project_id")
+		var rows []targetCount
+		if err := q.Group("target").Scan(&rows).Error; err != nil {
+			log.Printf("[Profiles] failed to count targets for %T: %v", model, err)
+			return map[string]int64{}
+		}
+		m := make(map[string]int64, len(rows))
+		for _, r := range rows {
+			m[r.Target] = r.Count
+		}
+		return m
+	}
+
+	assetCounts := countByTarget(&db.Asset{}, pagedTargets)
+	fpCounts := countByTarget(&db.FingerprintHit{}, pagedTargets)
+	vulnCounts := countByTarget(&db.Vulnerability{}, pagedTargets)
+
+	var assets []db.Asset
+	assocQ := db.DB.Where("target IN ?", pagedTargets)
+	if tenantID != "" {
+		assocQ = assocQ.Where("tenant_id = ?", tenantID)
+	}
+	assocQ, _ = applyProjectScope(c, assocQ, "project_id")
+	assocQ.Order("created_at desc").Limit(profileDetailLimit).Find(&assets)
+
+	var fps []db.FingerprintHit
+	fpQ := db.DB.Where("target IN ?", pagedTargets)
+	if tenantID != "" {
+		fpQ = fpQ.Where("tenant_id = ?", tenantID)
+	}
+	fpQ, _ = applyProjectScope(c, fpQ, "project_id")
+	fpQ.Order("created_at desc").Limit(profileDetailLimit).Find(&fps)
+
+	var vulns []db.Vulnerability
+	vulnQ := db.DB.Where("target IN ?", pagedTargets)
+	if tenantID != "" {
+		vulnQ = vulnQ.Where("tenant_id = ?", tenantID)
+	}
+	vulnQ, _ = applyProjectScope(c, vulnQ, "project_id")
+	vulnQ.Order("created_at desc").Limit(profileDetailLimit).Find(&vulns)
+
+	// 步骤 4: 按 host 聚合
+	profiles := make([]HostProfile, 0, len(pagedHosts))
+	for _, host := range pagedHosts {
+		hp := HostProfile{Host: host}
+		targets := hostTargetsMap[host]
+		targetSet := make(map[string]bool, len(targets))
+		for _, t := range targets {
+			targetSet[t] = true
+			if c, ok := assetCounts[t]; ok {
+				hp.AssetCount += c
+			}
+			if c, ok := fpCounts[t]; ok {
+				hp.FingerprintCount += c
+			}
+			if c, ok := vulnCounts[t]; ok {
+				hp.VulnCount += c
+			}
+		}
+
+		// 聚合端口信息：按端口号跨阶段合并（同一 ip:port 的 PortScan/Nmap/Web 行合成一行）
+		portByNum := make(map[int]*PortInfo)
+		var portOrder []int
+		for _, a := range assets {
+			if !targetSet[a.Target] {
+				continue
+			}
+			hp.Assets = append(hp.Assets, a)
+
+			resolvedPort := resolvePortForAsset(a)
+			if resolvedPort == 0 {
+				continue
+			}
+
+			transport, statusCode := parseService(a)
+			info, exists := portByNum[resolvedPort]
+			if !exists {
+				info = &PortInfo{Port: resolvedPort, Transport: transport, Service: a.Service, StatusCode: statusCode, Title: a.Title, URL: a.URL}
+				portByNum[resolvedPort] = info
+				portOrder = append(portOrder, resolvedPort)
+			} else {
+				// Title/URL 取带 URL 的（Web）行；Service 取质量更高者；状态码优先非零。
+				if a.URL != "" {
+					if info.URL == "" || info.Title == "" {
+						if a.Title != "" {
+							info.Title = a.Title
+						}
+						info.URL = a.URL
+					}
+				} else if info.Title == "" && a.Title != "" {
+					info.Title = a.Title
+				}
+				if serviceRank(a.Service) > serviceRank(info.Service) {
+					info.Service = a.Service
+				}
+				if info.StatusCode == 0 && statusCode != 0 {
+					info.StatusCode = statusCode
+					if info.Transport == "" || info.Transport == "tcp" {
+						info.Transport = transport
+					}
+				}
+			}
+			// Stages 去重保序、AssetIDs 收集（一行资产只记一次）
+			stageSeen := false
+			for _, s := range info.Stages {
+				if s == a.Protocol {
+					stageSeen = true
+					break
+				}
+			}
+			if !stageSeen {
+				info.Stages = append(info.Stages, a.Protocol)
+			}
+			info.AssetIDs = append(info.AssetIDs, a.ID)
+		}
+		for _, p := range portOrder {
+			hp.Ports = append(hp.Ports, *portByNum[p])
+		}
+
+		for _, f := range fps {
+			if targetSet[f.Target] {
+				hp.Fingerprints = append(hp.Fingerprints, f)
+			}
+		}
+		for _, v := range vulns {
+			if targetSet[v.Target] {
+				hp.Vulns = append(hp.Vulns, v)
+			}
+		}
+
+		// 端口排序
+		sort.Slice(hp.Ports, func(i, j int) bool { return hp.Ports[i].Port < hp.Ports[j].Port })
+		profiles = append(profiles, hp)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": profiles, "page": page, "page_size": pageSize, "total": totalHosts})
+}
+
+func exportVulns(c *gin.Context) {
+	var vulns []db.Vulnerability
+	tenantID := currentTenantID(c)
+	query := db.DB.Model(&db.Vulnerability{}).Where("tenant_id = ?", tenantID)
+	query = applyReportResultScope(c, query, reportResultVulnerability)
+	query.Find(&vulns)
+
+	var buf bytes.Buffer
+	writer := csv.NewWriter(&buf)
+	_ = writer.Write([]string{"TenantID", "ProjectID", "TaskID", "Target", "Plugin", "Severity", "DetectedAt"})
+	for _, v := range vulns {
+		_ = writer.Write([]string{v.TenantID, v.ProjectID, v.TaskID, v.Target, v.Plugin, v.Severity, v.CreatedAt.Format(time.RFC3339)})
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	recordReportExport(c, tenantID, "vulnerabilities", "vulnerabilities.csv", buf.Bytes())
+
+	c.Writer.Header().Set("Content-Type", "text/csv")
+	c.Writer.Header().Set("Content-Disposition", "attachment;filename=vulnerabilities.csv")
+	c.Data(http.StatusOK, "text/csv", buf.Bytes())
+}
+
+func exportAssets(c *gin.Context) {
+	var assets []db.Asset
+	tenantID := currentTenantID(c)
+	query := db.DB.Model(&db.Asset{}).Where("tenant_id = ?", tenantID)
+	query = applyReportResultScope(c, query, reportResultAsset)
+	query, err := applyAssetKindFilter(query, c.Query("kind"))
+	if err != nil {
+		if errors.Is(err, errUnknownAssetKind) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	query.Find(&assets)
+
+	var buf bytes.Buffer
+	writer := csv.NewWriter(&buf)
+	_ = writer.Write([]string{"TenantID", "ProjectID", "TaskID", "Target", "Protocol", "Port", "URL", "Title", "Service", "DetectedAt"})
+	for _, a := range assets {
+		_ = writer.Write([]string{a.TenantID, a.ProjectID, a.TaskID, a.Target, a.Protocol, strconv.Itoa(a.Port), a.URL, a.Title, a.Service, a.CreatedAt.Format(time.RFC3339)})
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	recordReportExport(c, tenantID, "assets", "assets.csv", buf.Bytes())
+
+	c.Writer.Header().Set("Content-Type", "text/csv")
+	c.Writer.Header().Set("Content-Disposition", "attachment;filename=assets.csv")
+	c.Data(http.StatusOK, "text/csv", buf.Bytes())
+}
+
+func exportFingerprints(c *gin.Context) {
+	var fps []db.FingerprintHit
+	tenantID := currentTenantID(c)
+	query := db.DB.Model(&db.FingerprintHit{}).Where("tenant_id = ?", tenantID)
+	query = applyReportResultScope(c, query, reportResultFingerprint)
+	query = applyFingerprintResultFilters(query, c.Query("search"), c.Query("source"))
+	query.Find(&fps)
+
+	var buf bytes.Buffer
+	writer := csv.NewWriter(&buf)
+	_ = writer.Write([]string{"TenantID", "ProjectID", "TaskID", "Target", "MatchedURL", "ProductName", "RuleName", "Source", "SourceLabel", "DetectedAt"})
+	for _, f := range fps {
+		source := db.ClassifyFingerprintSource(f.RuleName, f.Evidence)
+		_ = writer.Write([]string{
+			f.TenantID, f.ProjectID, f.TaskID, f.Target, db.FingerprintMatchedURL(f.Target, f.Evidence),
+			f.ProductName, f.RuleName, source, db.FingerprintSourceLabel(source), f.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	recordReportExport(c, tenantID, "fingerprints", "fingerprints.csv", buf.Bytes())
+
+	c.Writer.Header().Set("Content-Type", "text/csv")
+	c.Writer.Header().Set("Content-Disposition", "attachment;filename=fingerprints.csv")
+	c.Data(http.StatusOK, "text/csv", buf.Bytes())
+}
+
+type reportResultKind uint8
+
+const (
+	reportResultVulnerability reportResultKind = iota
+	reportResultAsset
+	reportResultFingerprint
+)
+
+type reportResultReuseSource struct {
+	SourceAttemptID string
+	Target          string
+	AttemptStatus   string
+}
+
+func applyReportResultScope(c *gin.Context, query *gorm.DB, kind reportResultKind) *gorm.DB {
+	query, _ = applyProjectScope(c, query, "project_id")
+	if taskID := strings.TrimSpace(c.Query("task_id")); taskID != "" {
+		query = applyTaskResultScope(c, query, taskID, kind)
+	}
+	return query
+}
+
+func applyTaskResultScope(c *gin.Context, query *gorm.DB, taskID string, kind reportResultKind) *gorm.DB {
+	scopedTaskIDs := resolveAccessibleTaskIDs(c, taskID)
+	if len(scopedTaskIDs) == 0 {
+		return query.Where("1 = 0")
+	}
+	taskScope := db.DB.Where("task_id IN ?", scopedTaskIDs)
+	if kind == reportResultVulnerability {
+		return query.Where(taskScope)
+	}
+
+	tenantID := currentTenantID(c)
+	var root db.RootTask
+	if err := db.DB.Select("id", "project_id").Where("id = ? AND tenant_id = ?", taskID, tenantID).First(&root).Error; err != nil {
+		return query.Where(taskScope)
+	}
+
+	stages := []string{string(scanplan.StageFingerprint)}
+	if kind == reportResultAsset {
+		stages = []string{
+			string(scanplan.StageSubdomainDiscovery),
+			string(scanplan.StageCDNClassification), string(scanplan.StageICMPDiscovery),
+			string(scanplan.StageTCPLiveness), string(scanplan.StagePortScan),
+			string(scanplan.StageProtocolIdentify), string(scanplan.StageHTTPProbe),
+			string(scanplan.StageHostBinding), string(scanplan.StageDirectoryProbe),
+		}
+	}
+	var sources []reportResultReuseSource
+	if err := db.DB.WithContext(c.Request.Context()).Table("task_coverage_links AS l").Distinct().
+		Select("l.source_attempt_id, c.normalized_target AS target, source.status AS attempt_status").
+		Joins("JOIN scan_coverages AS c ON c.id = l.coverage_id AND c.tenant_id = l.tenant_id AND c.project_id = l.project_id").
+		Joins("JOIN sub_tasks AS source ON source.id = l.source_attempt_id AND source.tenant_id = l.tenant_id AND source.project_id = l.project_id AND source.root_task_id = l.source_task_id").
+		Where("l.tenant_id = ? AND l.project_id = ? AND l.root_task_id = ? AND l.link_type = ? AND l.status = ?", tenantID, root.ProjectID, root.ID, "reused", "active").
+		Where("c.stage IN ? AND c.status = ?", stages, string(scanplan.CoverageComplete)).
+		Where("c.source_task_id = l.source_task_id AND c.source_batch_id = l.source_batch_id AND c.source_attempt_id = l.source_attempt_id").
+		Where("c.valid_until IS NULL OR c.valid_until > ?", time.Now().UTC()).
+		Scan(&sources).Error; err != nil {
+		log.Printf("[Results] failed to load reusable result scope for task %s: %v", taskID, err)
+		return query.Where(taskScope)
+	}
+	seen := make(map[string]struct{}, len(sources))
+	for _, source := range sources {
+		if db.CanonicalAttemptState(source.AttemptStatus) != db.AttemptStateCompleted {
+			continue
+		}
+		source.SourceAttemptID = strings.TrimSpace(source.SourceAttemptID)
+		source.Target = strings.TrimSpace(source.Target)
+		if source.SourceAttemptID == "" || source.Target == "" {
+			continue
+		}
+		key := source.SourceAttemptID + "\x00" + source.Target
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		taskScope = taskScope.Or("task_id = ? AND target = ?", source.SourceAttemptID, source.Target)
+	}
+	return query.Where(taskScope)
+}
+
+func recordReportExport(c *gin.Context, tenantID, reportType, fileName string, content []byte) {
+	store, err := storage.NewLocalStore(routerRuntime().ObjectStorageRoot)
+	if err != nil {
+		log.Printf("[Report] storage unavailable: %v", err)
+		return
+	}
+	now := time.Now().UTC()
+	key := fmt.Sprintf("reports/%s/%s-%s.csv", tenantID, reportType, now.Format("20060102T150405Z"))
+	obj, err := store.Put(c.Request.Context(), key, bytes.NewReader(content))
+	if err != nil {
+		log.Printf("[Report] failed to persist export %s: %v", key, err)
+		return
+	}
+	report := db.Report{
+		ID:        fmt.Sprintf("%s:%d", tenantID, now.UnixNano()),
+		ProjectID: strings.TrimSpace(c.Query("project_id")),
+		Name:      fileName,
+		Type:      reportType,
+		Format:    "csv",
+		FileURL:   "local://" + obj.Key,
+		Status:    "ready",
+		CreatedBy: currentUserID(c),
+		CreatedAt: now,
+	}
+	if err := db.DB.Create(&report).Error; err != nil {
+		log.Printf("[Report] failed to record export metadata %s: %v", report.ID, err)
+	}
+}

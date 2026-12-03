@@ -22,7 +22,7 @@ func KingbaseScan(info *structs.HostInfo) (tmperr error) {
 	defer gologger.AuditTimeLogger("[Go] [Kingbase] KingbaseScan finished! %s:%v", info.Host, info.Ports)
 
 	// 使用统一的 sortUserPassword 函数来处理字典和用户名/密码组合
-	userPasswdList := sortUserPassword(info, kingbaseUserPasswdDict, []string{"kingbase", "admin", "system"})
+	userPasswdList := sortUserPassword(info, resolveDict(info, "kingbase.txt"), []string{"kingbase", "admin", "system"})
 
 	for _, cred := range userPasswdList {
 		// ✅ 直接使用 cred.UserName 和 cred.Password

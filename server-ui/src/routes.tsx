@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Navigate } from 'react-router-dom';
 import type { RouteObject } from 'react-router-dom';
+import { Spin } from 'antd';
 import {
     DashboardOutlined,
     ClusterOutlined,
@@ -24,33 +25,42 @@ import {
     GlobalOutlined,
 } from '@ant-design/icons';
 import BasicLayout from './layouts/BasicLayout';
-import Dashboard from './pages/Dashboard';
-import NodeManagement from './pages/NodeManagement';
-import CloudManagement from './pages/CloudManagement';
-import TaskManagement from './pages/TaskManagement';
-import TaskResults from './pages/TaskResults';
-import ProfilesView from './pages/ProfilesView';
-import ProjectManagement from './pages/ProjectManagement';
-import ProjectData from './pages/ProjectData';
-import AssetDiscovery from './pages/AssetDiscovery';
-import ConfigLayout from './pages/config/ConfigLayout';
-import PocConfig from './pages/config/PocConfig';
-import ProductRulesConfig from './pages/config/ProductRulesConfig';
-import ExploitConfig from './pages/config/ExploitConfig';
-import DebugConfig from './pages/config/DebugConfig';
-import ClientBuild from './pages/ClientBuild';
-import UserManagement from './pages/UserManagement';
-import RoleManagement from './pages/RoleManagement';
-import AgentLogs from './pages/AgentLogs';
-
-import ApiKeysConfig from './pages/ApiKeysConfig';
-import AIConfig from './pages/AIConfig';
-import McpManagement from './pages/McpManagement';
 import Login from './pages/Login';
 import { canAccessRole, getCurrentUserRole } from './utils/auth';
 import type { UserRole } from './utils/auth';
 
-// Route configuration with menu info
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const NodeManagement = lazy(() => import('./pages/NodeManagement'));
+const CloudManagement = lazy(() => import('./pages/CloudManagement'));
+const TaskManagement = lazy(() => import('./pages/TaskManagement'));
+const TaskResults = lazy(() => import('./pages/TaskResults'));
+const ProfilesView = lazy(() => import('./pages/ProfilesView'));
+const ProjectManagement = lazy(() => import('./pages/ProjectManagement'));
+const ProjectData = lazy(() => import('./pages/ProjectData'));
+const AssetDiscovery = lazy(() => import('./pages/AssetDiscovery'));
+const ConfigLayout = lazy(() => import('./pages/config/ConfigLayout'));
+const PocConfig = lazy(() => import('./pages/config/PocConfig'));
+const ProductRulesConfig = lazy(() => import('./pages/config/ProductRulesConfig'));
+const ExploitConfig = lazy(() => import('./pages/config/ExploitConfig'));
+const DebugConfig = lazy(() => import('./pages/config/DebugConfig'));
+const ClientBuild = lazy(() => import('./pages/ClientBuild'));
+const UserManagement = lazy(() => import('./pages/UserManagement'));
+const RoleManagement = lazy(() => import('./pages/RoleManagement'));
+const AgentLogs = lazy(() => import('./pages/AgentLogs'));
+const ApiKeysConfig = lazy(() => import('./pages/ApiKeysConfig'));
+const AIConfig = lazy(() => import('./pages/AIConfig'));
+const McpManagement = lazy(() => import('./pages/McpManagement'));
+
+const RouteFallback: React.FC = () => (
+    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 280 }}>
+        <Spin size="large" />
+    </div>
+);
+
+const withSuspense = (node: React.ReactNode): React.ReactNode => (
+    <Suspense fallback={<RouteFallback />}>{node}</Suspense>
+);
+
 export interface RouteConfig {
     path: string;
     name: string;
@@ -74,35 +84,35 @@ export const menuRoutes: RouteConfig[] = [
         path: '/dashboard',
         name: '首页',
         icon: <DashboardOutlined />,
-        element: <Dashboard />,
+        element: withSuspense(<Dashboard />),
         minRole: 'viewer',
     },
     {
         path: '/nodes',
         name: '节点管理',
         icon: <ClusterOutlined />,
-        element: <NodeManagement />,
+        element: withSuspense(<NodeManagement />),
         minRole: 'viewer',
     },
     {
         path: '/agent-logs',
         name: 'Agent 日志',
         icon: <FileTextOutlined />,
-        element: <AgentLogs />,
+        element: withSuspense(<AgentLogs />),
         minRole: 'viewer',
     },
     {
         path: '/projects',
         name: '项目管理',
         icon: <ProjectOutlined />,
-        element: <ProjectManagement />,
+        element: withSuspense(<ProjectManagement />),
         minRole: 'viewer',
     },
     {
         path: '/projects/:projectId/data',
         name: '项目数据',
         icon: <DatabaseOutlined />,
-        element: <ProjectData />,
+        element: withSuspense(<ProjectData />),
         hideInMenu: true,
         minRole: 'viewer',
     },
@@ -110,21 +120,21 @@ export const menuRoutes: RouteConfig[] = [
         path: '/asset-discovery',
         name: '资产测绘',
         icon: <GlobalOutlined />,
-        element: <AssetDiscovery />,
+        element: withSuspense(<AssetDiscovery />),
         minRole: 'viewer',
     },
     {
         path: '/tasks',
         name: '任务管理',
         icon: <RocketOutlined />,
-        element: <TaskManagement />,
+        element: withSuspense(<TaskManagement />),
         minRole: 'viewer',
     },
     {
         path: '/tasks/:taskId/results',
         name: '任务结果',
         icon: <RocketOutlined />,
-        element: <TaskResults />,
+        element: withSuspense(<TaskResults />),
         hideInMenu: true,
         minRole: 'viewer',
     },
@@ -132,7 +142,7 @@ export const menuRoutes: RouteConfig[] = [
         path: '/profiles',
         name: '融合画像',
         icon: <ProfileOutlined />,
-        element: <ProfilesView />,
+        element: withSuspense(<ProfilesView />),
         minRole: 'viewer',
     },
     {
@@ -152,7 +162,7 @@ export const menuRoutes: RouteConfig[] = [
                 path: '/config/workflow',
                 name: 'Workflow 编排',
                 icon: <ApartmentOutlined />,
-                element: <ConfigLayout><ProductRulesConfig /></ConfigLayout>,
+                element: withSuspense(<ConfigLayout><ProductRulesConfig /></ConfigLayout>),
                 hideInMenu: true,
                 minRole: 'admin',
             },
@@ -160,7 +170,7 @@ export const menuRoutes: RouteConfig[] = [
                 path: '/config/poc',
                 name: 'POC 弹药库',
                 icon: <BugOutlined />,
-                element: <ConfigLayout><PocConfig /></ConfigLayout>,
+                element: withSuspense(<ConfigLayout><PocConfig /></ConfigLayout>),
                 hideInMenu: true,
                 minRole: 'admin',
             },
@@ -168,7 +178,7 @@ export const menuRoutes: RouteConfig[] = [
                 path: '/config/active-finger',
                 name: '指纹弹药库',
                 icon: <ScanOutlined />,
-                element: <ConfigLayout><ProductRulesConfig /></ConfigLayout>,
+                element: withSuspense(<ConfigLayout><ProductRulesConfig /></ConfigLayout>),
                 hideInMenu: true,
                 minRole: 'admin',
             },
@@ -176,23 +186,23 @@ export const menuRoutes: RouteConfig[] = [
                 path: '/config/dir',
                 name: 'Dir 探测规则',
                 icon: <ScanOutlined />,
-                element: <ConfigLayout><ProductRulesConfig /></ConfigLayout>,
+                element: withSuspense(<ConfigLayout><ProductRulesConfig /></ConfigLayout>),
                 hideInMenu: true,
                 minRole: 'admin',
             },
-			{
-				path: '/config/behavior-probe',
-				name: '行为探针',
-				icon: <ScanOutlined />,
-				element: <ConfigLayout><ProductRulesConfig /></ConfigLayout>,
-				hideInMenu: true,
-				minRole: 'admin',
-			},
+            {
+                path: '/config/behavior-probe',
+                name: '行为探针',
+                icon: <ScanOutlined />,
+                element: withSuspense(<ConfigLayout><ProductRulesConfig /></ConfigLayout>),
+                hideInMenu: true,
+                minRole: 'admin',
+            },
             {
                 path: '/config/exploit',
                 name: 'EXP 验证库',
                 icon: <ThunderboltOutlined />,
-                element: <ConfigLayout><ExploitConfig /></ConfigLayout>,
+                element: withSuspense(<ConfigLayout><ExploitConfig /></ConfigLayout>),
                 hideInMenu: true,
                 minRole: 'admin',
             },
@@ -200,7 +210,7 @@ export const menuRoutes: RouteConfig[] = [
                 path: '/config/debug',
                 name: '调试',
                 icon: <RobotOutlined />,
-                element: <ConfigLayout><DebugConfig /></ConfigLayout>,
+                element: withSuspense(<ConfigLayout><DebugConfig /></ConfigLayout>),
                 hideInMenu: true,
                 minRole: 'admin',
             },
@@ -210,14 +220,14 @@ export const menuRoutes: RouteConfig[] = [
         path: '/cloud',
         name: '实例配置',
         icon: <CloudOutlined />,
-        element: <CloudManagement />,
+        element: withSuspense(<CloudManagement />),
         minRole: 'operator',
     },
     {
         path: '/client-build',
         name: '客户端生成',
         icon: <BuildOutlined />,
-        element: <ClientBuild />,
+        element: withSuspense(<ClientBuild />),
         minRole: 'admin',
     },
     {
@@ -230,58 +240,53 @@ export const menuRoutes: RouteConfig[] = [
                 path: '/users',
                 name: '用户管理',
                 icon: <TeamOutlined />,
-                element: <UserManagement />,
+                element: withSuspense(<UserManagement />),
                 minRole: 'admin',
             },
             {
                 path: '/roles',
                 name: '角色管理',
                 icon: <SafetyOutlined />,
-                element: <RoleManagement />,
+                element: withSuspense(<RoleManagement />),
                 minRole: 'admin',
             },
-
             {
                 path: '/api-keys',
                 name: 'API 密钥',
                 icon: <KeyOutlined />,
-                element: <ApiKeysConfig />,
+                element: withSuspense(<ApiKeysConfig />),
                 minRole: 'admin',
             },
             {
                 path: '/mcp-admin',
                 name: 'MCP 管理',
                 icon: <ApiOutlined />,
-                element: <McpManagement />,
+                element: withSuspense(<McpManagement />),
                 minRole: 'admin',
             },
             {
                 path: '/ai-config',
                 name: 'AI 配置',
                 icon: <RobotOutlined />,
-                element: <AIConfig />,
+                element: withSuspense(<AIConfig />),
                 minRole: 'operator',
             },
         ],
     },
 ];
 
-// Convert menu routes to React Router routes
 function convertToRouteObjects(routes: RouteConfig[]): RouteObject[] {
     return routes.flatMap((route) => {
         const result: RouteObject[] = [];
-
         if (route.element) {
             result.push({
                 path: route.path,
                 element: <RoleGate minRole={route.minRole}>{route.element}</RoleGate>,
             });
         }
-
         if (route.children) {
             result.push(...convertToRouteObjects(route.children));
         }
-
         return result;
     });
 }
@@ -297,7 +302,7 @@ export const routes: RouteObject[] = [
         children: [
             {
                 index: true,
-                element: <Dashboard />,
+                element: withSuspense(<Dashboard />),
             },
             ...convertToRouteObjects(menuRoutes),
         ],

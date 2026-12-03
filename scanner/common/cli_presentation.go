@@ -114,10 +114,3 @@ type CLIUsageError struct {
 func (err *CLIUsageError) Error() string {
 	return err.Message
 }
-
-// Flag retains the fatal-compatible legacy entrypoint.
-func Flag() {
-	if err := FlagWithError(); err != nil {
-		gologger.Fatal().Msg(err.Error())
-	}
-}

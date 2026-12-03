@@ -266,7 +266,7 @@ func TestAssetDiscoveryExportRouteAuthenticatesAndAllowsViewer(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/projects/%s/asset-discovery/queries/%d/export", project.ID, snapshot.ID)
 	previous := *routerRuntime()
 	t.Cleanup(func() { ConfigureRouterDependencies(previous) })
-	router := NewRouter(RouterDependencies{})
+	router := NewRouter(RouterDependencies{ObjectStorageRoot: t.TempDir()})
 
 	unauthenticated := httptest.NewRecorder()
 	router.ServeHTTP(unauthenticated, httptest.NewRequest(http.MethodGet, path, nil))

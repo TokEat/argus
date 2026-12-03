@@ -159,6 +159,65 @@ func debugFingerprint(c *gin.Context) {
 	startAgentDebug(c, "start_fingerprint_debug", false)
 }
 
+func validateOnlineDebugNode(tenantID, agentID string, checkCap func(db.Node) error) (int, error) {
+	if routerRuntime().NotifyHub == nil {
+		return http.StatusServiceUnavailable, errString("agent notify hub is not ready")
+	}
+	var node db.Node
+	if err := scopedNodeQuery(tenantID).Where("agent_id = ? AND status = ?", agentID, "Alive").First(&node).Error; err != nil {
+		return http.StatusNotFound, errString("agent is not alive in this tenant")
+	}
+	if checkCap != nil {
+		if err := checkCap(node); err != nil {
+			return http.StatusBadRequest, err
+		}
+	}
+	if !routerRuntime().NotifyHub.IsAgentOnline(agentID) {
+		return http.StatusServiceUnavailable, errString("agent subscribe stream is offline")
+	}
+	return http.StatusOK, nil
+}
+
+func startTrackedDebugSession(tenantID, agentID, action, pocContent, targetURL, proxy string, timeoutSec int32, chanSize int) (*debugSession, <-chan map[string]interface{}, int, error) {
+	var resultChan chan map[string]interface{}
+	if chanSize > 0 {
+		resultChan = make(chan map[string]interface{}, chanSize)
+	}
+	session, ok := pocDebugSessions.start(tenantID, agentID, time.Duration(timeoutSec)*time.Second, resultChan)
+	if !ok {
+		return nil, nil, http.StatusConflict, errString("agent already has a running debug session")
+	}
+	cmd := &pb.DebugCommand{
+		Action:     action,
+		SessionId:  session.SessionID,
+		TenantId:   tenantID,
+		PocContent: pocContent,
+		TargetUrl:  targetURL,
+		Proxy:      proxy,
+		TimeoutSec: timeoutSec,
+	}
+	if err := routerRuntime().NotifyHub.SendDebugCommand(agentID, cmd); err != nil {
+		pocDebugSessions.finish(session.SessionID)
+		return nil, nil, http.StatusServiceUnavailable, errString("failed to send debug command to agent")
+	}
+	go expireDebugSession(session)
+	return session, resultChan, http.StatusOK, nil
+}
+
+func abortDebugSession(session *debugSession) {
+	if session == nil {
+		return
+	}
+	if _, active := pocDebugSessions.get(session.SessionID); active && routerRuntime().NotifyHub != nil {
+		_ = routerRuntime().NotifyHub.SendDebugCommand(session.AgentID, &pb.DebugCommand{
+			Action:    "cancel_debug",
+			SessionId: session.SessionID,
+			TenantId:  session.TenantID,
+		})
+	}
+	pocDebugSessions.finish(session.SessionID)
+}
+
 func startAgentDebug(c *gin.Context, action string, requirePocContent bool) {
 	if routerRuntime().NotifyHub == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent notify hub is not ready"})
@@ -218,27 +277,16 @@ func startAgentDebug(c *gin.Context, action string, requirePocContent bool) {
 	}
 
 	tenantID := currentTenantID(c)
-	var node db.Node
-	if err := scopedNodeQuery(tenantID).Where("agent_id = ? AND status = ?", req.AgentID, "Alive").First(&node).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "agent is not alive in this tenant"})
-		return
-	}
-	if action == "start_fingerprint_debug" && !isFingerprintDebugCapableAgent(node.Version) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "agent does not support fingerprint debug; please upgrade agent to v2.3.0+"})
-		return
-	}
-	if action != "start_fingerprint_debug" && !isDebugCapableAgent(node.Version) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "agent does not support poc debug; please upgrade agent"})
-		return
-	}
-	if !routerRuntime().NotifyHub.IsAgentOnline(req.AgentID) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent subscribe stream is offline"})
-		return
-	}
-
-	session, ok := pocDebugSessions.start(tenantID, req.AgentID, time.Duration(req.TimeoutSec)*time.Second, nil)
-	if !ok {
-		c.JSON(http.StatusConflict, gin.H{"error": "agent already has a running debug session"})
+	if status, err := validateOnlineDebugNode(tenantID, req.AgentID, func(node db.Node) error {
+		if action == "start_fingerprint_debug" && !isFingerprintDebugCapableAgent(node.Version) {
+			return errString("agent does not support fingerprint debug; please upgrade agent to v2.3.0+")
+		}
+		if action != "start_fingerprint_debug" && !isDebugCapableAgent(node.Version) {
+			return errString("agent does not support poc debug; please upgrade agent")
+		}
+		return nil
+	}); err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -269,22 +317,11 @@ func startAgentDebug(c *gin.Context, action string, requirePocContent bool) {
 		pocContent = string(payload)
 	}
 
-	cmd := &pb.DebugCommand{
-		Action:     action,
-		SessionId:  session.SessionID,
-		TenantId:   tenantID,
-		PocContent: pocContent,
-		TargetUrl:  req.TargetURL,
-		Proxy:      req.Proxy,
-		TimeoutSec: req.TimeoutSec,
-	}
-	if err := routerRuntime().NotifyHub.SendDebugCommand(req.AgentID, cmd); err != nil {
-		pocDebugSessions.finish(session.SessionID)
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to send debug command to agent"})
+	session, _, status, err := startTrackedDebugSession(tenantID, req.AgentID, action, pocContent, req.TargetURL, req.Proxy, req.TimeoutSec, 0)
+	if err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
-
-	go expireDebugSession(session)
 
 	Hub.BroadcastToTenant(tenantID, map[string]interface{}{
 		"type":       "debug_log",

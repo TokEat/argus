@@ -36,7 +36,9 @@ import {
     updateProject,
 } from './api';
 import { APIRequestError } from './request';
+import { streamSSEPost } from './sse';
 import { PROJECTS_CHANGED_EVENT, projectChangePreference } from '../utils/projectSelection';
+import { ACTIVE_PROJECT_CHANGED_EVENT, clearAuthSession, getSessionUserIdentity, setActiveProjectId, setAuthSession } from '../utils/session';
 
 const rejectResponse = responseInterceptors.use.mock.calls[0][1];
 
@@ -247,17 +249,76 @@ describe('connectWebSocket', () => {
         expect(onMessage).toHaveBeenCalledWith({ type: 'heartbeat' });
     });
 
-    it('reconnects with the last received event id', () => {
+    it('reconnects with the last received event id and fresh token, and closes the active socket on cleanup', () => {
         vi.useFakeTimers();
         localStorage.setItem('token', 'jwt-token');
         const onMessage = vi.fn();
 
-        connectWebSocket(onMessage, undefined, { onReconnect: vi.fn() });
+        const handle = connectWebSocket(onMessage, undefined, { onReconnect: vi.fn() });
         MockWebSocket.instances[0].onmessage?.({ data: '{"id":42,"type":"task"}' } as MessageEvent);
+        localStorage.setItem('token', 'rotated-token');
         MockWebSocket.instances[0].onclose?.();
         vi.advanceTimersByTime(3000);
 
+        expect(MockWebSocket.instances[1].url).toContain('token=rotated-token');
         expect(MockWebSocket.instances[1].url).toContain('last_event_id=42');
+
+        handle.close();
+        expect(MockWebSocket.instances[1].close).toHaveBeenCalledTimes(1);
+
+        MockWebSocket.instances[1].onclose?.();
+        vi.advanceTimersByTime(10000);
+        expect(MockWebSocket.instances).toHaveLength(2);
         vi.useRealTimers();
+    });
+});
+
+describe('streamSSEPost & session state', () => {
+    it('resets currentEvent across blank SSE frame delimiters', async () => {
+        const chunks = [
+            'event: token\ndata: {"content":"hello"}\n\n',
+            'event: orphan\n\n',
+            'data: {"content":"should-not-dispatch"}\n\n',
+        ];
+        const encoder = new TextEncoder();
+        let idx = 0;
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            body: {
+                getReader: () => ({
+                    read: async () => {
+                        if (idx >= chunks.length) return { done: true, value: undefined };
+                        return { done: false, value: encoder.encode(chunks[idx++]) };
+                    },
+                }),
+            },
+        }));
+
+        const events: Array<{ event: string; data: Record<string, unknown> }> = [];
+        await streamSSEPost('/api/v1/ai/chat', { messages: [] }, {
+            onEvent: (event, data) => events.push({ event, data }),
+        });
+
+        expect(events).toEqual([{ event: 'token', data: { content: 'hello' } }]);
+        vi.unstubAllGlobals();
+    });
+
+    it('derives session identity from JWT claims and notifies active project listeners', () => {
+        localStorage.clear();
+        const payload = btoa(JSON.stringify({ user_id: 'u-1', username: 'alice', role: 'operator' }));
+        setAuthSession(`hdr.${payload}.sig`, 'acme');
+        expect(getSessionUserIdentity()).toEqual({ userId: 'u-1', username: 'alice' });
+
+        const onProject = vi.fn();
+        window.addEventListener(ACTIVE_PROJECT_CHANGED_EVENT, onProject);
+        setActiveProjectId('proj-9');
+        setActiveProjectId('proj-9');
+        expect(onProject).toHaveBeenCalledTimes(1);
+
+        clearAuthSession();
+        expect(localStorage.getItem('token')).toBeNull();
+        expect(localStorage.getItem('active_project_id')).toBeNull();
+        window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, onProject);
     });
 });

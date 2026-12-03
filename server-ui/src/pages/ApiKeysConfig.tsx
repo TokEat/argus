@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Space, Tag, Input, Table, Empty, App, Switch, Typography } from 'antd';
 import { ProCard } from '@ant-design/pro-components';
 import {
@@ -63,11 +63,10 @@ const ApiKeysConfig: React.FC = () => {
     const [showKeys, setShowKeys] = useState(false);
     const [modified, setModified] = useState(false);
     const { message } = App.useApp();
-    const fetchData = async () => {
+    const fetchData = useCallback(async () => {
         setLoading(true);
         try {
             const result = await getApiKeysConfig();
-            // 按是否有密钥排序：有密钥的排前面
             const sorted = (result || []).sort((a, b) => {
                 const aHas = a.keys?.some(k => k.length > 0) ? 0 : 1;
                 const bHas = b.keys?.some(k => k.length > 0) ? 0 : 1;
@@ -80,9 +79,9 @@ const ApiKeysConfig: React.FC = () => {
         } finally {
             setLoading(false);
         }
-    };
+    }, [message]);
 
-    useEffect(() => { fetchData(); }, []);
+    useEffect(() => { void fetchData(); }, [fetchData]);
 
     useEffect(() => {
         if (!searchKeyword) {

@@ -23,6 +23,7 @@ func setupRuleCatalogSyncTestDB(t *testing.T) *gorm.DB {
 		&PocRule{},
 		&ActiveFingerprintRule{},
 		&WorkflowRule{},
+		&WorkflowProductSummary{},
 		&DirRule{},
 	); err != nil {
 		t.Fatalf("automigrate: %v", err)

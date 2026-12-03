@@ -17,21 +17,17 @@ import {
     DownOutlined,
 } from '@ant-design/icons';
 import { getProfiles } from '../services/api';
+import { getOptionalActiveProjectId } from '../utils/session';
+import { getSeverityColor, getSeverityOrder, normalizeSeverity } from '../constants/severity';
 import dayjs from 'dayjs';
 import NetworkCanvas from '../components/NetworkCanvas';
 
 const { Title, Text } = Typography;
 
-const SEVERITY_COLOR: Record<string, string> = {
-    Critical: '#ef4444', High: '#f97316', Medium: '#f59e0b',
-    Low: '#3b82f6', Info: '#14b8a6', Unknown: '#94a3b8',
+const normSeverity = (s: string) => {
+    const key = normalizeSeverity(s);
+    return key.charAt(0).toUpperCase() + key.slice(1);
 };
-
-const SEVERITY_ORDER: Record<string, number> = {
-    Critical: 5, High: 4, Medium: 3, Low: 2, Info: 1, Unknown: 0,
-};
-
-const normSeverity = (s: string) => s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : 'Unknown';
 
 // HTTP 状态码按类别着色：2xx 绿 / 3xx 蓝 / 4xx 橙 / 5xx 红
 const statusColor = (code: number): string => {
@@ -49,9 +45,9 @@ const HostCard: React.FC<{ profile: API.Profile }> = ({ profile }) => {
     const [activePort, setActivePort] = useState<API.PortInfo | null>(null);
     const vulnCount = profile.vuln_count || 0;
     const fpCount = profile.fingerprint_count || 0;
-    const ports = profile.ports || [];
-    const fps = profile.fingerprints || [];
-    const vulns = profile.vulns || [];
+    const ports = useMemo(() => profile.ports || [], [profile.ports]);
+    const fps = useMemo(() => profile.fingerprints || [], [profile.fingerprints]);
+    const vulns = useMemo(() => profile.vulns || [], [profile.vulns]);
 
     // Severity summary (based on returned details)
     const sevSummary = useMemo(() => {
@@ -60,7 +56,7 @@ const HostCard: React.FC<{ profile: API.Profile }> = ({ profile }) => {
             const key = normSeverity(v.Severity);
             map[key] = (map[key] || 0) + 1;
         });
-        return Object.entries(map).sort((a, b) => (SEVERITY_ORDER[b[0]] || 0) - (SEVERITY_ORDER[a[0]] || 0));
+        return Object.entries(map).sort((a, b) => getSeverityOrder(a[0]) - getSeverityOrder(b[0]));
     }, [vulns]);
 
     // Unique fingerprint products (based on returned details)
@@ -78,7 +74,7 @@ const HostCard: React.FC<{ profile: API.Profile }> = ({ profile }) => {
 
     const hasVulns = vulnCount > 0;
     const maxSev = sevSummary.length > 0 ? sevSummary[0][0] : null;
-    const borderColor = hasVulns ? (SEVERITY_COLOR[maxSev || 'Unknown'] || '#e2e8f0') : '#e2e8f0';
+    const borderColor = hasVulns ? getSeverityColor(maxSev || 'unknown') : '#e2e8f0';
 
     return (
         <div style={{
@@ -135,7 +131,7 @@ const HostCard: React.FC<{ profile: API.Profile }> = ({ profile }) => {
                 {/* Severity Pills */}
                 <div style={{ display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 220 }}>
                     {sevSummary.map(([sev, cnt]) => (
-                        <Tag key={sev} color={SEVERITY_COLOR[sev]} style={{ margin: 0, fontSize: 11, borderRadius: 10, padding: '0 8px', fontWeight: 600 }}>
+                        <Tag key={sev} color={getSeverityColor(sev)} style={{ margin: 0, fontSize: 11, borderRadius: 10, padding: '0 8px', fontWeight: 600 }}>
                             {sev} {cnt}
                         </Tag>
                     ))}
@@ -324,7 +320,7 @@ const HostCard: React.FC<{ profile: API.Profile }> = ({ profile }) => {
                         {expanded !== 'vulns' && (
                             <div style={{ flex: 1, display: 'flex', gap: 4, flexWrap: 'wrap', marginLeft: 8, overflow: 'hidden', maxHeight: 22 }}>
                                 {vulns.slice(0, 5).map((v, i) => (
-                                    <Tag key={i} color={SEVERITY_COLOR[normSeverity(v.Severity)]} style={{ margin: 0, fontSize: 10, lineHeight: '18px', borderRadius: 3 }}>
+                                    <Tag key={i} color={getSeverityColor(v.Severity)} style={{ margin: 0, fontSize: 10, lineHeight: '18px', borderRadius: 3 }}>
                                         {v.Plugin}
                                     </Tag>
                                 ))}
@@ -334,14 +330,14 @@ const HostCard: React.FC<{ profile: API.Profile }> = ({ profile }) => {
                     </div>
                     {expanded === 'vulns' && (
                         <div style={{ padding: '0 20px 12px' }}>
-                            {[...vulns].sort((a, b) => (SEVERITY_ORDER[normSeverity(b.Severity)] || 0) - (SEVERITY_ORDER[normSeverity(a.Severity)] || 0)).map((v, i) => (
+                            {[...vulns].sort((a, b) => getSeverityOrder(a.Severity) - getSeverityOrder(b.Severity)).map((v, i) => (
                                 <Popover
                                     key={i}
                                     placement="left"
                                     trigger="hover"
                                     title={
                                         <Space>
-                                            <Tag color={SEVERITY_COLOR[normSeverity(v.Severity)]} style={{ margin: 0 }}>{normSeverity(v.Severity)}</Tag>
+                                            <Tag color={getSeverityColor(v.Severity)} style={{ margin: 0 }}>{normSeverity(v.Severity)}</Tag>
                                             <Text strong style={{ fontSize: 13 }}>{v.Plugin}</Text>
                                         </Space>
                                     }
@@ -373,7 +369,7 @@ const HostCard: React.FC<{ profile: API.Profile }> = ({ profile }) => {
                                         onMouseEnter={e => { e.currentTarget.style.background = '#fee2e2'; }}
                                         onMouseLeave={e => { e.currentTarget.style.background = '#fef2f2'; }}
                                     >
-                                        <Tag color={SEVERITY_COLOR[normSeverity(v.Severity)]} style={{ margin: 0, fontSize: 10, minWidth: 56, textAlign: 'center', borderRadius: 4 }}>
+                                        <Tag color={getSeverityColor(v.Severity)} style={{ margin: 0, fontSize: 10, minWidth: 56, textAlign: 'center', borderRadius: 4 }}>
                                             {normSeverity(v.Severity)}
                                         </Tag>
                                         <div style={{ flex: 1, minWidth: 0 }}>
@@ -484,7 +480,7 @@ const ProfilesView: React.FC = () => {
     const fetchData = useCallback(async () => {
         setLoading(true);
         try {
-            const projectId = localStorage.getItem('active_project_id') || undefined;
+            const projectId = getOptionalActiveProjectId();
             const result = await getProfiles(page, pageSize, searchKeyword, projectId);
             setProfiles(result.data || []);
             setTotal(result.total || 0);

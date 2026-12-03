@@ -7,6 +7,8 @@ import Login from '../pages/Login';
 import Dashboard from '../pages/Dashboard';
 import ClientBuild from '../pages/ClientBuild';
 import AgentLogs from '../pages/AgentLogs';
+import NodeManagement from '../pages/NodeManagement';
+import ProjectManagement from '../pages/ProjectManagement';
 
 vi.mock('echarts-for-react', () => ({
     default: () => <div data-testid="echarts" />,
@@ -33,6 +35,8 @@ vi.mock('../services/api', () => ({
         vulns: 5,
     }),
     listTasks: vi.fn().mockResolvedValue([]),
+    listProjects: vi.fn().mockResolvedValue([{ ID: 'project-1', Name: '默认项目', Status: 'active' }]),
+    listUsers: vi.fn().mockResolvedValue([]),
     getNodes: vi.fn().mockResolvedValue([
         {
             AgentID: 'agent-1',
@@ -71,7 +75,7 @@ vi.mock('../services/api', () => ({
 const renderPage = (page: React.ReactElement) => render(
     <MemoryRouter>
         <App>{page}</App>
-    </MemoryRouter>
+    </MemoryRouter>,
 );
 
 describe('server-ui smoke', () => {
@@ -98,5 +102,11 @@ describe('server-ui smoke', () => {
 
         renderPage(<AgentLogs />);
         await waitFor(() => expect(screen.getByText('Agent 日志')).toBeInTheDocument());
+
+        renderPage(<NodeManagement />);
+        await waitFor(() => expect(screen.getByText('分布式节点大屏')).toBeInTheDocument());
+
+        renderPage(<ProjectManagement />);
+        await waitFor(() => expect(screen.getByText('项目管理')).toBeInTheDocument());
     });
 });

@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-
 :root {
   /* Primary Colors - Sky Blue & White */
   --primary-color: #0ea5e9;
@@ -142,11 +140,6 @@ body {
 
 .ant-table-tbody>tr:hover>td {
   background: var(--bg-color-light) !important;
-}
-
-/* Fixed table body height — works with scroll={{ y }} prop on Table */
-.ant-table-body {
-  min-height: 550px;
 }
 
 /* Dark terminal log table — fixed height with scroll */

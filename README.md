@@ -412,6 +412,9 @@ argus/
 | [安全策略](SECURITY.md) | 漏洞报告方式、支持版本、安全范围和安全港原则 |
 | [生产部署指南](deploy/README.md) | v0.1.0 发行包构建、服务器安装、Agent 接入和卸载流程 |
 | [项目结构](docs/project-structure.md) | 目录结构与组件职责 |
+| [架构地图与状态所有权](docs/architecture/architecture-map.md) | 控制面/数据面模块边界、单向依赖拓扑、状态所有权与防回归门禁 |
+| [架构决策与待确认记录](docs/architecture/adr.md) | 架构决策记录（ADR）与对外契约待确认演进项 |
+| [架构降熵与治理台账](docs/architecture/governance-backlog.md) | 全库分批降熵、模块拆解与复杂度治理闭环记录 |
 | [实现状态与接口清单](docs/implementation-status.md) | 当前实现程度、主要缺口、`/api/v1` / WebSocket / gRPC 主链路接口 |
 | [租户隔离与角色权限划分](docs/tenant-rbac.md) | 当前租户边界、三档角色和后端接口权限矩阵 |
 | [数据库设计总览](docs/db_schema.md) | 当前 schema、索引策略、项目隔离演进与规则库初始化机制 |

@@ -215,24 +215,43 @@ func refreshRootTaskStatus(rootTaskID string, attempt int) {
 // ============================================================================
 
 func lockRetryableSubTask(tx *gorm.DB, expected *SubTask, allowTerminalRoot, allowControlledBatch bool) (SubTask, bool, error) {
+	rootTaskID := strings.TrimSpace(expected.RootTaskID)
+	batchID := strings.TrimSpace(expected.BatchID)
+	// Always resolve unknown parent IDs before acquiring any row lock so that all
+	// transactions acquire locks in canonical RootTask -> TaskBatch -> SubTask order.
+	if rootTaskID == "" || batchID == "" {
+		var peek SubTask
+		if err := tx.Select("root_task_id", "batch_id").
+			Where("id = ? AND tenant_id = ?", expected.ID, expected.TenantID).
+			First(&peek).Error; err != nil {
+			return SubTask{}, false, err
+		}
+		if rootTaskID == "" {
+			rootTaskID = strings.TrimSpace(peek.RootTaskID)
+		}
+		if batchID == "" {
+			batchID = strings.TrimSpace(peek.BatchID)
+		}
+	}
+
 	var root RootTask
-	if strings.TrimSpace(expected.RootTaskID) != "" {
+	if rootTaskID != "" {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Select("id", "tenant_id", "status").
-			Where("id = ? AND tenant_id = ?", expected.RootTaskID, expected.TenantID).
+			Where("id = ? AND tenant_id = ?", rootTaskID, expected.TenantID).
 			First(&root).Error; err != nil {
 			return SubTask{}, false, err
 		}
 	}
 	var batch TaskBatch
-	if strings.TrimSpace(expected.BatchID) != "" {
+	if batchID != "" {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Select("id", "tenant_id", "root_task_id", "control_state", "archived_at").
-			Where("id = ? AND tenant_id = ?", expected.BatchID, expected.TenantID).
+			Where("id = ? AND tenant_id = ?", batchID, expected.TenantID).
 			First(&batch).Error; err != nil && err != gorm.ErrRecordNotFound {
 			return SubTask{}, false, err
 		} else if err == nil {
-			if batch.ArchivedAt != nil || (batch.RootTaskID != "" && expected.RootTaskID != "" && batch.RootTaskID != expected.RootTaskID) {
+			if batch.ArchivedAt != nil || (batch.RootTaskID != "" && rootTaskID != "" && batch.RootTaskID != rootTaskID) {
 				return SubTask{}, false, nil
 			}
 			controlState := CanonicalBatchControlState(batch.ControlState)
@@ -251,22 +270,14 @@ func lockRetryableSubTask(tx *gorm.DB, expected *SubTask, allowTerminalRoot, all
 	if NormalizeSubTaskStatus(current.Status) != NormalizeSubTaskStatus(expected.Status) {
 		return current, false, nil
 	}
-	if expected.RootTaskID != "" && current.RootTaskID != expected.RootTaskID {
+	if rootTaskID != "" && current.RootTaskID != rootTaskID {
 		return current, false, nil
 	}
-	if expected.BatchID != "" && current.BatchID != expected.BatchID {
+	if batchID != "" && current.BatchID != batchID {
 		return current, false, nil
 	}
 	if current.RootTaskID == "" {
 		return current, true, nil
-	}
-	if root.ID == "" {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("id", "tenant_id", "status").
-			Where("id = ? AND tenant_id = ?", current.RootTaskID, current.TenantID).
-			First(&root).Error; err != nil {
-			return current, false, err
-		}
 	}
 	if CanRetryTaskStatus(root.Status) {
 		return current, true, nil

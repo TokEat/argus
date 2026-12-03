@@ -112,7 +112,7 @@ interface CloudDiscoveryModalProps {
     open: boolean;
     loading: boolean;
     saving: boolean;
-    data: any;
+    data: API.CloudResourceDiscovery | null;
     form: FormInstance;
     onSubmit: () => void;
     onCancel: () => void;
@@ -121,16 +121,26 @@ interface CloudDiscoveryModalProps {
 
 export const CloudDiscoveryModal = ({ open, loading, saving, data, form, onSubmit, onCancel, onRegionChange }: CloudDiscoveryModalProps) => {
     const selectedRegion = Form.useWatch('region', form) || data?.region || '';
-    const recommendations = (data?.recommendations || []).filter((item: any) => !selectedRegion || item.region === selectedRegion);
+    const recommendations = (data?.recommendations || []).filter((item) => !selectedRegion || item.region === selectedRegion);
     const regionOptions = Array.from(new Map<string, { value: string; label: string }>([
         ...(data?.region ? [[data.region, { value: data.region, label: data.region }] as [string, { value: string; label: string }]] : []),
-        ...(data?.regions || []).map((item: any) => [item.region_id || item.value, { value: item.region_id || item.value, label: `${item.region_id || item.value}${item.local_name ? ` — ${item.local_name}` : ''}` }] as [string, { value: string; label: string }]),
-        ...(data?.recommendations || []).map((item: any) => [item.region, { value: item.region, label: `${item.region}${item.region_name ? ` — ${item.region_name}` : ''}` }] as [string, { value: string; label: string }]),
+        ...(data?.regions || []).flatMap((item) => {
+            const id = item.region_id || item.value;
+            if (!id) return [];
+            return [[id, { value: id, label: `${id}${item.local_name ? ` — ${item.local_name}` : ''}` }] as [string, { value: string; label: string }]];
+        }),
+        ...(data?.recommendations || []).map((item) => [item.region, { value: item.region, label: `${item.region}${item.region_name ? ` — ${item.region_name}` : ''}` }] as [string, { value: string; label: string }]),
     ]).values());
-    const instanceOptions = (recommendations.length ? recommendations : data?.instance_types || []).map((item: any) => ({
-        value: item.instance_type || item.id,
-        label: `${item.instance_type || item.id} — ${item.cpu}核 ${item.memory_gb}GB${item.total_hourly ? ` · ${item.total_hourly} ${item.currency || ''}/小时` : ''}${data?.cheapest?.region === item.region && data?.cheapest?.instance_type === (item.instance_type || item.id) ? ' · 最便宜推荐' : ''}`,
-    }));
+    const rawInstanceItems: API.CloudInstanceTypeOption[] = recommendations.length ? recommendations : (data?.instance_types || []);
+    const instanceOptions = rawInstanceItems.map((item) => {
+        const typeId = item.instance_type || item.id || '';
+        const hourlySuffix = item.total_hourly ? ` · ${item.total_hourly} ${item.currency || ''}/小时` : '';
+        const cheapestSuffix = data?.cheapest?.region === item.region && data?.cheapest?.instance_type === typeId ? ' · 最便宜推荐' : '';
+        return {
+            value: typeId,
+            label: `${typeId} — ${item.cpu}核 ${item.memory_gb}GB${hourlySuffix}${cheapestSuffix}`,
+        };
+    });
     return (
     <Modal
         title={<><SearchOutlined /> 云资源自动探测</>}
@@ -160,7 +170,7 @@ export const CloudDiscoveryModal = ({ open, loading, saving, data, form, onSubmi
                         description={<span><Tag color="green">{data.cheapest.region}</Tag> <strong>{data.cheapest.instance_type}</strong> · {data.cheapest.cpu}核 {data.cheapest.memory_gb}GB · {data.cheapest.total_hourly} {data.cheapest.currency}/{data.cheapest.price_unit || '小时'}（{data.cheapest.price_source === 'spot' ? '竞价' : '按量'}）</span>}
                     />
                 )}
-                {data.warnings?.length > 0 && <Alert type="warning" showIcon message={data.warnings.join('；')} style={{ marginBottom: 16 }} />}
+                {data.warnings && data.warnings.length > 0 && <Alert type="warning" showIcon message={data.warnings.join('；')} style={{ marginBottom: 16 }} />}
                 <Form.Item name="region" label="查询地域" rules={[{ required: true, message: '请选择地域' }]}>
                     <Select placeholder="选择地域" options={regionOptions} onChange={onRegionChange} />
                 </Form.Item>
@@ -168,13 +178,13 @@ export const CloudDiscoveryModal = ({ open, loading, saving, data, form, onSubmi
                     <Select placeholder="选择实例规格" showSearch optionFilterProp="label" options={instanceOptions} />
                 </Form.Item>
                 <Form.Item name="default_image_id" label={`系统镜像 (发现 ${data.images?.length || 0} 个)`} rules={[{ required: true, message: '请选择系统镜像' }]}>
-                    <Select placeholder="选择系统镜像" showSearch optionFilterProp="label" options={(data.images || []).map((item: any) => ({ value: item.id, label: `${item.name}  —  ${item.desc}` }))} />
+                    <Select placeholder="选择系统镜像" showSearch optionFilterProp="label" options={(data.images || []).map((item) => ({ value: item.id, label: `${item.name || item.id}  —  ${item.desc || ''}` }))} />
                 </Form.Item>
                 <Form.Item name="default_security_group" label={`安全组 (发现 ${data.security_groups?.length || 0} 个)`} rules={[{ required: true, message: '请选择安全组' }]}>
-                    <Select placeholder="选择安全组" showSearch optionFilterProp="label" options={(data.security_groups || []).map((item: any) => ({ value: item.id, label: `${item.id}  —  ${item.name || '(无名称)'}  ${item.desc}` }))} />
+                    <Select placeholder="选择安全组" showSearch optionFilterProp="label" options={(data.security_groups || []).map((item) => ({ value: item.id, label: `${item.id}  —  ${item.name || '(无名称)'}  ${item.desc || ''}` }))} />
                 </Form.Item>
                 <Form.Item name="default_v_switch" label={`虚拟交换机 (发现 ${data.v_switches?.length || 0} 个)`} rules={[{ required: true, message: '请选择交换机' }]}>
-                    <Select placeholder="选择交换机" showSearch optionFilterProp="label" options={(data.v_switches || []).map((item: any) => ({ value: item.id, label: `${item.id}  —  ${item.name || '(无名称)'}  ${item.desc}` }))} />
+                    <Select placeholder="选择交换机" showSearch optionFilterProp="label" options={(data.v_switches || []).map((item) => ({ value: item.id, label: `${item.id}  —  ${item.name || '(无名称)'}  ${item.desc || ''}` }))} />
                 </Form.Item>
             </Form>
         ) : (

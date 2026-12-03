@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/TokEat/argus/server/internal/db"
-	pb "github.com/TokEat/argus/shared/proto/go/scan"
 	"github.com/gin-gonic/gin"
 	"gopkg.in/yaml.v3"
 )
@@ -173,55 +172,28 @@ func mcpPOCDebug(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if !mcpValidateDebugAgent(c, tenantID, req.AgentID) {
+	if status, err := validateOnlineDebugNode(tenantID, req.AgentID, func(node db.Node) error {
+		if !isDebugCapableAgent(node.Version) {
+			return errString("agent does not support debug; please upgrade agent")
+		}
+		return nil
+	}); err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
 	timeoutSec := normalizeMCPSyncTimeout(req.TimeoutSec)
-	resultChan := make(chan map[string]interface{}, 10)
-	session, ok := pocDebugSessions.start(tenantID, req.AgentID, time.Duration(timeoutSec)*time.Second, resultChan)
-	if !ok {
-		c.JSON(http.StatusConflict, gin.H{"error": "agent already has a running debug session"})
+	session, resultChan, status, err := startTrackedDebugSession(tenantID, req.AgentID, "start_debug", req.PocContent, req.TargetURL, req.Proxy, timeoutSec, 10)
+	if err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
-	cmd := &pb.DebugCommand{
-		Action:     "start_debug",
-		SessionId:  session.SessionID,
-		TenantId:   tenantID,
-		PocContent: req.PocContent,
-		TargetUrl:  req.TargetURL,
-		Proxy:      req.Proxy,
-		TimeoutSec: timeoutSec,
-	}
-	if err := routerRuntime().NotifyHub.SendDebugCommand(req.AgentID, cmd); err != nil {
-		pocDebugSessions.finish(session.SessionID)
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to send debug command to agent"})
-		return
-	}
-	go expireDebugSession(session)
 	waited, err := waitMCPDebugResult(resultChan, time.Duration(timeoutSec+15)*time.Second)
 	if err != nil {
-		pocDebugSessions.finish(session.SessionID)
+		abortDebugSession(session)
 		c.JSON(http.StatusGatewayTimeout, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, waited)
-}
-
-func mcpValidateDebugAgent(c *gin.Context, tenantID, agentID string) bool {
-	var node db.Node
-	if err := scopedNodeQuery(tenantID).Where("agent_id = ? AND status = ?", agentID, "Alive").First(&node).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "agent is not alive in this tenant"})
-		return false
-	}
-	if !isDebugCapableAgent(node.Version) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "agent does not support debug; please upgrade agent"})
-		return false
-	}
-	if !routerRuntime().NotifyHub.IsAgentOnline(agentID) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent subscribe stream is offline"})
-		return false
-	}
-	return true
 }
 
 func normalizeMCPSyncTimeout(timeoutSec int32) int32 {

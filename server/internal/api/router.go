@@ -53,18 +53,6 @@ func isAgentInternalEndpoint(c *gin.Context) bool {
 	return false
 }
 
-func validateAgentPSK(c *gin.Context) bool {
-	// 与 gRPC 保持一致：未配置 PSK 时允许开发模式开放访问。
-	if routerRuntime().AgentPSK == "" {
-		return true
-	}
-	token := strings.TrimSpace(c.GetHeader("x-agent-psk"))
-	if token == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(token), []byte(routerRuntime().AgentPSK)) == 1
-}
-
 func hasBearerAuth(c *gin.Context) bool {
 	authHeader := c.GetHeader("Authorization")
 	if strings.HasPrefix(authHeader, "Bearer ") {
@@ -301,6 +289,12 @@ func TenantMiddleware() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token audience"})
 			return
 		}
+		if tokenAllowsMCP(claims) || jwtStringClaim(claims, "client_id") != "" {
+			if err := denyIfTenantMCPBlocked(normalizeTenantID(jwtStringClaim(claims, "tenant_id")), jwtStringClaim(claims, "client_id")); err != nil {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "MCP access token is disabled or revoked"})
+				return
+			}
+		}
 		applyJWTClaims(c, claims)
 
 		c.Next()
@@ -396,6 +390,7 @@ func NewRouter(deps RouterDependencies) *gin.Engine {
 }
 
 func InitRouter(port string, deps RouterDependencies) {
+	_ = os.MkdirAll("./release", 0755)
 	ConfigureRouterDependencies(deps)
 	// 启动 WebSocket 广播中心并连接底层实时推流 Hook。
 	go Hub.Start()
@@ -406,9 +401,4 @@ func InitRouter(port string, deps RouterDependencies) {
 	if err := r.Run(port); err != nil {
 		log.Fatalf("API server failed: %v", err)
 	}
-}
-
-func init() {
-	// 注册 release 目录为静态文件服务（供前端下载）
-	_ = os.MkdirAll("./release", 0755)
 }

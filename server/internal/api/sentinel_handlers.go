@@ -1,8 +1,10 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/TokEat/argus/server/internal/db"
@@ -22,7 +24,15 @@ func SetSentinelTaskPusher(p sentinel.TaskPusher) {
 
 func listSentinelEvents(c *gin.Context) {
 	tenant := currentTenantID(c)
-	q := db.DB.Model(&db.EgressBanEvent{}).Where("tenant_id = ?", tenant)
+	q, ok := applyProjectScope(c, db.DB.Model(&db.EgressBanEvent{}).Where("tenant_id = ?", tenant), "project_id")
+	if !ok {
+		if strings.TrimSpace(c.Query("project_id")) != "" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "project not accessible"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"items": []db.EgressBanEvent{}, "total": 0, "page": 1, "page_size": 20})
+		return
+	}
 	if v := c.Query("status"); v != "" {
 		q = q.Where("status = ?", v)
 	}
@@ -71,17 +81,31 @@ func executeSentinelEvent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event id"})
 		return
 	}
+	tenantID := currentTenantID(c)
+	var targetEv db.EgressBanEvent
+	if err := db.DB.Where("id = ? AND tenant_id = ?", uint(id), tenantID).First(&targetEv).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if !currentUserIsAdmin(c) && (strings.TrimSpace(targetEv.ProjectID) == "" || !canAccessProject(c, targetEv.ProjectID)) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "project not accessible"})
+		return
+	}
 	var req struct {
 		Action string `json:"action"`
 	}
 	_ = c.ShouldBindJSON(&req) // body is optional
 	ex := &sentinel.Executor{DB: db.DB, Pusher: sentinelTaskPusher}
-	ev, err := ex.ExecuteByID(c.Request.Context(), uint(id), taskOperatorID(c), req.Action)
+	ev, err := ex.ExecuteByIDForTenant(c.Request.Context(), tenantID, uint(id), taskOperatorID(c), req.Action)
 	if err != nil {
 		status := http.StatusInternalServerError
-		if err == gorm.ErrRecordNotFound {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			status = http.StatusNotFound
-		} else if err == sentinel.ErrEventNotActionable {
+		} else if errors.Is(err, sentinel.ErrEventNotActionable) {
 			status = http.StatusConflict
 		}
 		c.JSON(status, gin.H{"error": err.Error()})
@@ -96,8 +120,24 @@ func dismissSentinelEvent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event id"})
 		return
 	}
+	tenantID := currentTenantID(c)
+	if !currentUserIsAdmin(c) {
+		var targetEv db.EgressBanEvent
+		if err := db.DB.Where("id = ? AND tenant_id = ?", uint(id), tenantID).First(&targetEv).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusConflict, gin.H{"error": "event is not open"})
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if strings.TrimSpace(targetEv.ProjectID) == "" || !canAccessProject(c, targetEv.ProjectID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "project not accessible"})
+			return
+		}
+	}
 	res := db.DB.Model(&db.EgressBanEvent{}).
-		Where("id = ? AND tenant_id = ? AND status = ?", uint(id), currentTenantID(c), sentinel.EventOpen).
+		Where("id = ? AND tenant_id = ? AND status = ?", uint(id), tenantID, sentinel.EventOpen).
 		Updates(map[string]interface{}{
 			"status":      sentinel.EventDismissed,
 			"executed_by": taskOperatorID(c),

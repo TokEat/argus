@@ -47,3 +47,7 @@ CREATE TABLE IF NOT EXISTS node_bans (
 );
 
 CREATE INDEX IF NOT EXISTS idx_node_bans_target ON node_bans (tenant_id, target);
+
+INSERT INTO public.schema_migrations (version, name, checksum, applied_at)
+VALUES ('601', 'add_sentinel', 'psql-managed', now())
+ON CONFLICT (version) DO NOTHING;

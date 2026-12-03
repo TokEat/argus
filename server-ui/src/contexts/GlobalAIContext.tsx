@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getNodes, getQueueDepth, listTasks } from '../services/api';
+import { canAccessRole } from '../utils/auth';
+import { hasAuthToken, SESSION_CHANGED_EVENT } from '../utils/session';
 
 // ============================================================
 // Types: Layered Copilot Context
@@ -162,6 +164,9 @@ export const GlobalAIProvider: React.FC<{ children: ReactNode }> = ({ children }
         let cancelled = false;
 
         const poll = async () => {
+            if (!hasAuthToken() || window.location.pathname.startsWith('/login') || !canAccessRole('operator')) {
+                return;
+            }
             try {
                 const [nodesResult, queueResult, tasksResult] = await Promise.allSettled([
                     getNodes(),
@@ -236,9 +241,21 @@ export const GlobalAIProvider: React.FC<{ children: ReactNode }> = ({ children }
             }
         };
 
-        poll();
+        void poll();
         const timer = setInterval(poll, 30_000);
-        return () => { cancelled = true; clearInterval(timer); };
+        const handleSessionChange = () => {
+            if (!hasAuthToken()) {
+                setAmbient(defaultAmbient);
+                return;
+            }
+            void poll();
+        };
+        window.addEventListener(SESSION_CHANGED_EVENT, handleSessionChange);
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+            window.removeEventListener(SESSION_CHANGED_EVENT, handleSessionChange);
+        };
     }, []);
 
     // ---- Derive backward-compatible flat pageContext ----
@@ -399,11 +416,20 @@ export const useEntityContext = (entity?: {
     data?: unknown;
 }) => {
     const { setFocus, setData } = useGlobalAI();
-    const prevEntityRef = useRef<typeof entity>(undefined);
+    const prevEntityRef = useRef<{ type: string; id: string } | undefined>(undefined);
+    const entityDataRef = useRef<unknown>(entity?.data);
+    const entityId = entity?.id;
+    const entityType = entity?.type;
+    const entitySummary = entity?.summary;
+    const entityData = entity?.data;
 
     useEffect(() => {
-        // Clean up previous entity
-        if (prevEntityRef.current && prevEntityRef.current.id !== entity?.id) {
+        entityDataRef.current = entityData;
+    }, [entityData]);
+
+    useEffect(() => {
+        if (prevEntityRef.current && prevEntityRef.current.id !== entityId) {
+            const prevType = prevEntityRef.current.type;
             setFocus(prev => {
                 const cleaned = { ...prev };
                 delete cleaned.entity_type;
@@ -413,23 +439,25 @@ export const useEntityContext = (entity?: {
             });
             setData(prev => {
                 const cleaned = { ...prev };
-                delete cleaned[`selected_${prevEntityRef.current!.type}`];
+                delete cleaned[`selected_${prevType}`];
                 return cleaned;
             });
         }
 
-        if (entity) {
+        if (entityId && entityType && entitySummary !== undefined) {
             setFocus(prev => ({
                 ...prev,
-                entity_type: entity.type,
-                entity_id: entity.id,
-                entity_summary: entity.summary,
+                entity_type: entityType,
+                entity_id: entityId,
+                entity_summary: entitySummary,
             }));
-            if (entity.data !== undefined) {
-                setData(prev => ({ ...prev, [`selected_${entity.type}`]: entity.data }));
+            if (entityDataRef.current !== undefined) {
+                const snapshot = entityDataRef.current;
+                setData(prev => ({ ...prev, [`selected_${entityType}`]: snapshot }));
             }
+            prevEntityRef.current = { id: entityId, type: entityType };
+        } else {
+            prevEntityRef.current = undefined;
         }
-
-        prevEntityRef.current = entity;
-    }, [entity?.id, entity?.type, entity?.summary]);
+    }, [entityId, entitySummary, entityType, setData, setFocus]);
 };

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/TokEat/argus/server/internal/cloud/aliyun"
+	"github.com/TokEat/argus/server/internal/cloud"
 	"github.com/TokEat/argus/server/internal/db"
 )
 
@@ -63,8 +63,8 @@ func (b *recommendationPriceBudget) count() int {
 	return b.used
 }
 
-func economicalRecommendationTypes(types []aliyun.AvailableInstanceType) []aliyun.AvailableInstanceType {
-	filtered := make([]aliyun.AvailableInstanceType, 0, len(types))
+func economicalRecommendationTypes(types []cloud.AvailableInstanceType) []cloud.AvailableInstanceType {
+	filtered := make([]cloud.AvailableInstanceType, 0, len(types))
 	seen := make(map[string]struct{}, len(types))
 	for _, instanceType := range types {
 		if instanceType.ID == "" || instanceType.CPU < 1 || instanceType.CPU > 4 || instanceType.MemoryGB <= 0 || instanceType.MemoryGB > 16 {
@@ -101,7 +101,7 @@ func (s *CloudSetupService) CheapestRecommendations(account *db.CloudAccount, ac
 		return result, fmt.Errorf("未指定查询地域")
 	}
 	// 价格查询只针对当前地域，地域列表由单独的 regions 接口负责发现。
-	regions := []aliyun.RegionInfo{{RegionID: regionID}}
+	regions := []cloud.RegionInfo{{RegionID: regionID}}
 
 	// 只对低成本候选计价，并设置全局预算，避免全地域 × 全规格触发大量价格请求。
 	type regionResult struct {
@@ -153,7 +153,7 @@ func (s *CloudSetupService) CheapestRecommendations(account *db.CloudAccount, ac
 			}
 
 			postpaidTypesLoaded := queryStrategy == "NoSpot"
-			postpaidTypes := make(map[string]aliyun.AvailableInstanceType)
+			postpaidTypes := make(map[string]cloud.AvailableInstanceType)
 			if postpaidTypesLoaded {
 				for _, item := range types {
 					postpaidTypes[item.ID] = item

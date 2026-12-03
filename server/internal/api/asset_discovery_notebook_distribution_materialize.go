@@ -2,9 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,7 +78,7 @@ func materializeProjectNotebookDistribution(c *gin.Context) {
 		return
 	}
 	key := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
-	if !validNotebookDistributionIdempotencyKey(key) {
+	if !db.ValidIdempotencyKey(key) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "valid Idempotency-Key is required"})
 		return
 	}
@@ -128,7 +125,7 @@ func materializeProjectNotebookDistribution(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		if !constantNotebookDistributionHashEqual(preview.PlanHash, req.PlanHash) {
+		if !db.ConstantTimeEqual(preview.PlanHash, req.PlanHash) {
 			return errNotebookDistributionPreviewExpired
 		}
 		revision, err := db.CurrentTaskConfigRevision(tx, task)
@@ -311,7 +308,7 @@ func decodeNotebookDistributionMaterializeRequest(c *gin.Context) (notebookDistr
 		return req, errors.New("expected one JSON object")
 	}
 	req.TaskID, req.PlanHash = strings.TrimSpace(req.TaskID), strings.TrimSpace(req.PlanHash)
-	if req.TaskID == "" || !validNotebookDistributionHash(req.PlanHash) || len(req.ItemIDs) < 1 || len(req.ItemIDs) > assetDiscoveryNotebookArchiveMaxItems {
+	if req.TaskID == "" || !db.ValidSHA256Hex(req.PlanHash) || len(req.ItemIDs) < 1 || len(req.ItemIDs) > assetDiscoveryNotebookArchiveMaxItems {
 		return req, errors.New("invalid confirmation binding")
 	}
 	seen := make(map[uint]struct{}, len(req.ItemIDs))
@@ -383,30 +380,8 @@ func materializeResponseFromIntentAndResult(store *gorm.DB, intent db.AssetDisco
 	return result, nil
 }
 
-func validNotebookDistributionIdempotencyKey(key string) bool {
-	if len(key) < 1 || len(key) > 128 {
-		return false
-	}
-	for _, r := range key {
-		if r < 0x21 || r > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-func validNotebookDistributionHash(value string) bool {
-	if len(value) != 64 || strings.ToLower(value) != value {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
-}
-func constantNotebookDistributionHashEqual(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
 func notebookDistributionTargetHash(target string) string {
-	sum := sha256.Sum256([]byte(target))
-	return hex.EncodeToString(sum[:])
+	return db.SHA256Hex(target)
 }
 
 func writeNotebookDistributionMaterializeError(c *gin.Context, store *gorm.DB, err error) {

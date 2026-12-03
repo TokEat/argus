@@ -194,6 +194,8 @@ func pacedSYNRate(targetCount, intervalMillis, capRate int) int {
 	return rate
 }
 
+var tcpDialWithTimeout = utils.WrapperTcpWithTimeout
+
 func determineConnectTimeout(ip string, configuredTimeout int) time.Duration {
 	if configuredTimeout <= 0 {
 		configuredTimeout = 6
@@ -222,7 +224,7 @@ func portConnect(item addr, respondingHosts chan<- string, adjustedTimeout int, 
 	}
 
 	timeoutDur := determineConnectTimeout(item.ip, adjustedTimeout)
-	conn, err := utils.WrapperTcpWithTimeout("tcp4", fmt.Sprintf("%s:%d", item.ip, item.port), timeoutDur)
+	conn, err := tcpDialWithTimeout("tcp4", fmt.Sprintf("%s:%d", item.ip, item.port), timeoutDur)
 	defer func() {
 		if conn != nil {
 			conn.Close()

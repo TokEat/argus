@@ -8,6 +8,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/TokEat/argus/scanner/ddout"
 	"github.com/TokEat/argus/scanner/gopocs"
 	"github.com/TokEat/argus/scanner/internal/scanner/cdn"
@@ -15,15 +18,9 @@ import (
 	"github.com/TokEat/argus/scanner/internal/scanner/portscan"
 	"github.com/TokEat/argus/scanner/internal/scanner/protocol"
 	"github.com/TokEat/argus/scanner/internal/scanner/subdomain"
-	"github.com/TokEat/argus/scanner/internal/scanner/web"
 	gopoc "github.com/TokEat/argus/scanner/internal/vuln/gopoc"
 	"github.com/TokEat/argus/scanner/structs"
 	"github.com/TokEat/argus/scanner/utils"
-	"net"
-	"strconv"
-	"strings"
-	"time"
-
 	"github.com/TokEat/argus/shared/proto/go/scanplan"
 	"github.com/logrusorgru/aurora"
 	"github.com/projectdiscovery/gologger"
@@ -478,7 +475,7 @@ func (p *Pipeline) Run(ctx *ScanContext) error {
 		emitPhase(ctx, "gopoc_telnet_cve", "failed", "GoPoc execution failed")
 		emitPhase(ctx, PhaseGoPoc, "failed", "GoPoc execution failed")
 		if ctx != nil {
-			ctx.GoPocsResults = toEngineGoPocResults(goPocResults)
+			ctx.GoPocsResults = cloneGoPocResults(goPocResults)
 		}
 		return fmt.Errorf("run Telnet GoPoc dispatcher: %w", telnetErr)
 	}
@@ -486,7 +483,7 @@ func (p *Pipeline) Run(ctx *ScanContext) error {
 
 	emitPhase(ctx, "gopoc_dispatch", "start", fmt.Sprintf("%d services", len(ipPortMap)))
 	creds := gopocs.DispatchCreds{
-		Password: cfg.Password, PasswordFile: cfg.PasswordFile,
+		Password: cfg.Password, PasswordFile: cfg.PasswordFile, DictDir: resolveGoPocDictDir(cfg),
 		UserAppend: cfg.UserAppend, PasswordAppend: cfg.PasswordAppend, NoBrute: cfg.NoBrute,
 		CredentialPairLimit: cfg.CredentialPairLimit,
 		Modules:             cfg.GoPocModules,
@@ -503,7 +500,7 @@ func (p *Pipeline) Run(ctx *ScanContext) error {
 		emitPhase(ctx, "gopoc_dispatch", "failed", "GoPoc execution failed")
 		emitPhase(ctx, PhaseGoPoc, "failed", "GoPoc execution failed")
 		if ctx != nil {
-			ctx.GoPocsResults = toEngineGoPocResults(goPocResults)
+			ctx.GoPocsResults = cloneGoPocResults(goPocResults)
 		}
 		return fmt.Errorf("run GoPoc dispatcher: %w", dispatchErr)
 	}
@@ -514,356 +511,10 @@ func (p *Pipeline) Run(ctx *ScanContext) error {
 	}
 
 	if ctx != nil {
-		ctx.GoPocsResults = toEngineGoPocResults(goPocResults)
+		ctx.GoPocsResults = cloneGoPocResults(goPocResults)
 	}
 
 	return nil
-}
-
-func mergeProductHits(dst map[string][]string, src map[string][]string) map[string][]string {
-	if dst == nil {
-		dst = make(map[string][]string)
-	}
-	for target, fingers := range src {
-		existing := dst[target]
-		for _, finger := range fingers {
-			if utils.GetItemInArray(existing, finger) == -1 {
-				existing = append(existing, finger)
-			}
-		}
-		if len(existing) > 0 {
-			dst[target] = existing
-		}
-	}
-	return dst
-}
-
-func buildDirProbeURLs(aliveURLs []string, dirDB map[string][]string) []string {
-	checkURLs := make([]string, 0, len(aliveURLs)*len(dirDB))
-	for rawPath := range dirDB {
-		path := strings.TrimSpace(rawPath)
-		if path == "" || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-			continue
-		}
-		for _, rawBaseURL := range aliveURLs {
-			baseURL := strings.TrimSpace(rawBaseURL)
-			if baseURL == "" {
-				continue
-			}
-			checkURLs = append(checkURLs, strings.TrimRight(baseURL, "/")+path)
-		}
-	}
-	return utils.RemoveDuplicateElement(checkURLs)
-}
-
-// probeDomainsForHost returns the domains bound to an IPv4 hostPort according
-// to the CDN-classification IP→domain mapping. Domain-form probing keeps web
-// assets in the imported domain shape; it is disabled by NoDomainProbe and
-// never applies to non-IPv4 endpoints such as direct domain:port inputs.
-func probeDomainsForHost(ctx *ScanContext, cfg Config, hostPort string) []string {
-	if ctx == nil || cfg.NoDomainProbe {
-		return nil
-	}
-	host, _, err := net.SplitHostPort(hostPort)
-	if err != nil || !utils.IsIPv4(host) {
-		return nil
-	}
-	ctx.IPDomainMapLock.Lock()
-	defer ctx.IPDomainMapLock.Unlock()
-	if len(ctx.IPDomainMap[host]) == 0 {
-		return nil
-	}
-	return utils.RemoveDuplicateElement(append([]string(nil), ctx.IPDomainMap[host]...))
-}
-
-// buildHTTPProbeURLs turns protocol-identified host:port services into HTTP
-// probe targets. An open ip:port with bound domains is probed only as
-// scheme://domain:port so the resolved IP form never duplicates the request;
-// unbound hosts keep the legacy scheme://ip:port form.
-func buildHTTPProbeURLs(ctx *ScanContext, cfg Config, ipPortMap map[string]string) []string {
-	var urls []string
-	for hostPort, service := range ipPortMap {
-		domains := probeDomainsForHost(ctx, cfg, hostPort)
-		if len(domains) > 0 {
-			if _, port, portErr := net.SplitHostPort(hostPort); portErr == nil {
-				for _, domain := range domains {
-					urls = append(urls, web.ProbeURLs(domain+":"+port, service)...)
-				}
-				continue
-			}
-		}
-		urls = append(urls, web.ProbeURLs(hostPort, service)...)
-	}
-	return urls
-}
-
-// filterDomainIPs 决定哪些「域名解析 IP」进入存活探测与端口扫描：
-//   - NoResolvedIPScan=true：完全跳过（域名仅按 域名:端口 形式盲探）；
-//   - AllowLocalAreaDomain=false（默认）：跳过私网/回环地址，避免把
-//     解析到内网的域名当作扫描目标；开启后才纳入扫描。
-func filterDomainIPs(ips []string, cfg Config) []string {
-	if cfg.NoResolvedIPScan {
-		return nil
-	}
-	var out []string
-	for _, raw := range ips {
-		if !cfg.AllowLocalAreaDomain && utils.IsLocalIP(raw) {
-			continue
-		}
-		out = append(out, raw)
-	}
-	return out
-}
-
-// buildDomainProbeURLs turns domain-classified targets into domain-form
-// HTTP(S) probe targets. These domains skip IP port scanning (CDN domains by
-// policy, other domains when NoResolvedIPScan is set), so the candidate ports
-// follow the task's configured scan ports (cfg.Ports) — the same set an IP
-// target would have its open ports discovered from — parsed with the same
-// rules as the TCP port scanner (portscan.ParsePort). TLS-typical ports get
-// an https:// attempt, the rest http://, so each port is probed exactly once.
-func buildDomainProbeURLs(cfg Config, domains []string) []string {
-	ports := portscan.ParsePort(cfg.Ports)
-	if len(ports) == 0 || len(domains) == 0 {
-		return nil
-	}
-	var urls []string
-	for _, rawDomain := range domains {
-		domain := strings.TrimSpace(rawDomain)
-		if domain == "" {
-			continue
-		}
-		for _, port := range ports {
-			portStr := strconv.Itoa(port)
-			service := "http"
-			if web.TLSLikelyPort(portStr) {
-				service = "https"
-			}
-			urls = append(urls, web.ProbeURLs(domain+":"+portStr, service)...)
-		}
-	}
-	return urls
-}
-
-// cdnHostSet lowercases CDN-classified domains into a hostname lookup set
-// used by the web runtime to tag emitted assets as "cdn".
-func cdnHostSet(domains []string) map[string]struct{} {
-	if len(domains) == 0 {
-		return nil
-	}
-	hosts := make(map[string]struct{}, len(domains))
-	for _, rawDomain := range domains {
-		domain := strings.ToLower(strings.TrimSpace(rawDomain))
-		if domain == "" {
-			continue
-		}
-		hosts[domain] = struct{}{}
-	}
-	return hosts
-}
-
-// suppressSafedogTargets drops fingerprint targets whose resolved host served
-// a Safedog interstitial page. Domain-form rootURLs do not contain the
-// resolved IP, so matching combines substring checks against entity.IP with a
-// URLMap reverse lookup keyed by URLEntity.IP.
-func suppressSafedogTargets(ctx *ScanContext, resultMap map[string][]string) {
-	targetsByIP := make(map[string][]string)
-	for rootURL, entity := range currentPipelineURLMap(ctx) {
-		if entity.IP == "" {
-			continue
-		}
-		targetsByIP[entity.IP] = append(targetsByIP[entity.IP], rootURL)
-	}
-	for _, entity := range currentPipelineURLMap(ctx) {
-		for _, path := range entity.WebPaths {
-			title := strings.ToLower(path.Title)
-			if !strings.Contains(title, "当前网络访问异常") && !strings.Contains(title, "请验证是否真人访问") {
-				continue
-			}
-			for target := range resultMap {
-				if strings.Contains(target, entity.IP) || utils.GetItemInArray(targetsByIP[entity.IP], target) != -1 {
-					delete(resultMap, target)
-					gologger.AuditTimeLogger("[WAF] %s 标题 Safedog → 跳过 Nuclei", target)
-				}
-			}
-		}
-	}
-}
-
-func (p *Pipeline) runHTTPProbe(ctx *ScanContext, cfg *Config, urls []string, webRuntime *web.Runtime) error {
-	session := newHTTPProbeSession(pipelineHTTPProbeContext(ctx), cfg.WebTimeout, pipelineHTTPURLVisits(ctx))
-	if session == nil {
-		return errors.New("http probe session factory returned nil")
-	}
-	defer session.Close()
-
-	session.CallHTTPx(urls, webRuntime.URLCallback, cfg.HTTPProxy, cfg.WebThreads)
-	if err := p.probeRedirectLocations(ctx, cfg, webRuntime, session); err != nil {
-		return err
-	}
-	return session.Err()
-}
-
-func completeHTTPProbePhase(ctx *ScanContext, probeErr error) (bool, error) {
-	if probeErr == nil {
-		if err := checkPipelineCancelled(ctx); err != nil {
-			return false, err
-		}
-		emitPhase(ctx, PhaseHTTPProbe, "end", "")
-		return true, nil
-	}
-	if ctx != nil && ctx.Ctx != nil && ctx.Ctx.Err() != nil {
-		return false, probeErr
-	}
-	if errors.Is(probeErr, context.DeadlineExceeded) {
-		if httpProbeHasURLEvidence(ctx) {
-			if err := checkPipelineCancelled(ctx); err != nil {
-				return false, err
-			}
-			// Keep the pipeline going for targets that already produced HTTP
-			// evidence, but mark the phase failed so unprobed targets are not
-			// recorded as reusable negative coverage.
-			emitPhase(ctx, PhaseHTTPProbe, "failed", "target HTTP budget exhausted")
-			return true, nil
-		}
-		emitPhase(ctx, PhaseHTTPProbe, "failed", "target HTTP budget exhausted")
-		return false, nil
-	}
-	return false, probeErr
-}
-
-func httpProbeHasURLEvidence(ctx *ScanContext) bool {
-	if ctx == nil {
-		return false
-	}
-	return len(ctx.URLMap) > 0
-}
-
-func completeHTTPDependentPhase(ctx *ScanContext, phase string, httpProbeComplete bool) {
-	if httpProbeComplete || httpProbeHasURLEvidence(ctx) {
-		emitPhase(ctx, phase, "end", "")
-		return
-	}
-	emitPhase(ctx, phase, "skipped", "upstream HTTP probe incomplete")
-}
-
-func (p *Pipeline) probeRedirectLocations(ctx *ScanContext, cfg *Config, webRuntime *web.Runtime, session httpProbeSession) error {
-	const maxRedirectLocationPasses = 4
-
-	for pass := 0; pass < maxRedirectLocationPasses; pass++ {
-		if err := checkPipelineCancelled(ctx); err != nil {
-			return err
-		}
-
-		redirectURLs := webRuntime.DrainRedirectURLs()
-		if len(redirectURLs) == 0 {
-			return nil
-		}
-
-		gologger.AuditTimeLogger("[HTTPProbe] redirect pass=%d targets=%d follow_host_redirects=true", pass+1, len(redirectURLs))
-		session.CallHTTPxFollowHostRedirects(redirectURLs, webRuntime.URLCallback, cfg.HTTPProxy, cfg.WebThreads)
-	}
-	return nil
-}
-
-var (
-	probeARP  = discovery.ProbeARP
-	probeICMP = discovery.CheckLive
-	probeTCP  = func(ips []string, timeout, threads, threshold int, emit func(ddout.OutputMessage)) []string {
-		return discovery.HostsFromIPPorts(portscan.ScanTCP(ips, discovery.TCPProbePorts, timeout, threads, threshold, false, false, 0, emit, nil))
-	}
-	probeUDP      = discovery.ProbeUDP
-	localLinkNets = discovery.LocalIPv4Nets
-	mapIntranet   = discovery.MapIntranet
-)
-
-func runStandaloneTrace(ctx *ScanContext, cfg Config, emit func(ddout.OutputMessage)) error {
-	if err := checkPipelineCancelled(ctx); err != nil {
-		return err
-	}
-	hosts := discovery.HostsFromTraceTargets(cfg.Targets)
-	if len(hosts) == 0 {
-		gologger.Info().Msg("内网路径探测：没有可用的 IPv4 目标，已跳过")
-		return nil
-	}
-	mapIntranet(hosts, emit)
-	return checkPipelineCancelled(ctx)
-}
-
-func protocolPhaseUDPHosts(confirmedAlive []string) []string {
-	return protocol.UDPIdentifyHosts(confirmedAlive, nil)
-}
-
-func discoverLiveHosts(ctx *ScanContext, cfg Config, ips []string, emit func(ddout.OutputMessage)) (icmpAlive, extraAlive []string) {
-	icmpAlive = checkpointAliveHosts(ctx, scanplan.StageICMPDiscovery)
-	extraAlive = checkpointAliveHosts(ctx, scanplan.StageTCPLiveness)
-	if len(ips) == 0 {
-		return icmpAlive, extraAlive
-	}
-
-	doICMP := !cfg.NoICMPPing && resumeStageEnabled(ctx, scanplan.StageICMPDiscovery)
-	doTCP := resumeStageEnabled(ctx, scanplan.StageTCPLiveness)
-	onLink, _ := discovery.Partition(ips, localLinkNets())
-	needARP := len(onLink) > 0 && (doICMP || ((cfg.TCPPing || cfg.UDPPing) && doTCP) || cfg.UDPPing)
-
-	if doICMP {
-		emitPhase(ctx, PhaseICMP, "start", fmt.Sprintf("%d ips", len(ips)))
-		var arpAlive []string
-		if needARP {
-			gologger.Info().Msg("ARP存活探测")
-			arpAlive, _ = probeARP(onLink, emit)
-		}
-		icmpTargets := discovery.Difference(ips, arpAlive)
-		var icmpOnly []string
-		if len(icmpTargets) > 0 {
-			icmpOnly = probeICMP(icmpTargets, false, emit)
-		}
-		icmpAlive = discovery.Union(arpAlive, icmpOnly)
-		emitPhase(ctx, PhaseICMP, "end", fmt.Sprintf("%d alive", len(icmpAlive)))
-		if remaining := discovery.Difference(ips, icmpAlive); doTCP && len(remaining) > 0 {
-			extraAlive = runTCPLiveness(ctx, cfg, remaining, extraAlive, emit)
-		}
-	} else if cfg.TCPPing && doTCP {
-		emitPhase(ctx, PhaseTCPPing, "start", fmt.Sprintf("%d ips", len(ips)))
-		if needARP {
-			gologger.Info().Msg("ARP存活探测")
-			arpAlive, _ := probeARP(onLink, emit)
-			icmpAlive = discovery.Union(icmpAlive, arpAlive)
-		}
-		gologger.Info().Msg("TCP存活探测")
-		uncheck := discovery.Difference(ips, icmpAlive)
-		if len(uncheck) > 0 {
-			extraAlive = discovery.Union(extraAlive, probeTCP(uncheck, cfg.TCPPortScanTimeout, cfg.TCPPortScanThreads, cfg.PortsThreshold, emit))
-		}
-		emitPhase(ctx, PhaseTCPPing, "end", fmt.Sprintf("%d alive", len(extraAlive)))
-	} else if needARP {
-		gologger.Info().Msg("ARP存活探测")
-		arpAlive, _ := probeARP(onLink, emit)
-		icmpAlive = discovery.Union(icmpAlive, arpAlive)
-	}
-
-	if cfg.UDPPing {
-		remaining := discovery.Difference(ips, discovery.Union(icmpAlive, extraAlive))
-		if len(remaining) > 0 {
-			gologger.Info().Msg("UDP存活探测")
-			wait := time.Duration(cfg.TCPPortScanTimeout) * time.Second
-			if wait <= 0 {
-				wait = time.Second
-			}
-			extraAlive = discovery.Union(extraAlive, probeUDP(remaining, wait, cfg.TCPPortScanThreads, emit))
-		}
-	}
-	return icmpAlive, extraAlive
-}
-
-func runTCPLiveness(ctx *ScanContext, cfg Config, uncheck, tcpAlive []string, emit func(ddout.OutputMessage)) []string {
-	emitPhase(ctx, PhaseTCPPing, "start", fmt.Sprintf("%d ips", len(uncheck)))
-	gologger.Info().Msg("TCP存活探测")
-	if len(uncheck) > 0 {
-		tcpAlive = discovery.Union(tcpAlive, probeTCP(uncheck, cfg.TCPPortScanTimeout, cfg.TCPPortScanThreads, cfg.PortsThreshold, emit))
-	}
-	emitPhase(ctx, PhaseTCPPing, "end", fmt.Sprintf("%d alive", len(tcpAlive)))
-	return tcpAlive
 }
 
 func checkPipelineCancelled(ctx *ScanContext) error {
@@ -945,7 +596,7 @@ func currentSubdomainConfig(ctx *ScanContext, emit func(structs.OutputMessage)) 
 }
 
 func dispatchPipelineOutput(ctx *ScanContext, msg structs.OutputMessage) {
-	converted := toEngineOutputMessage(msg)
+	converted := cloneOutputMessage(msg)
 	if ctx != nil && ctx.OutputObserver != nil {
 		ctx.OutputObserver(converted)
 	}
@@ -962,31 +613,4 @@ func currentPipelineConfig(ctx *ScanContext) Config {
 
 func setPipelineConfig(ctx *ScanContext, cfg Config) {
 	ctx.Config = cfg
-}
-
-// estimateIPCount 估算目标 IP 数量，用于决定是否做存活探测。
-func estimateIPCount(targets []string) int {
-	count := 0
-	for _, t := range targets {
-		t = strings.TrimSpace(t)
-		if strings.Contains(t, "/") {
-			_, cidr, err := net.ParseCIDR(t)
-			if err == nil {
-				ones, bits := cidr.Mask.Size()
-				if bits == 32 && ones >= 0 {
-					count += 1 << (bits - ones)
-				} else {
-					count++
-				}
-				continue
-			}
-		}
-		if strings.Contains(t, "-") {
-			ips := utils.RangerToIP(t)
-			count += len(ips)
-			continue
-		}
-		count++
-	}
-	return count
 }

@@ -28,15 +28,15 @@ export const useCloudDiscovery = ({
 }: UseCloudDiscoveryOptions) => {
     const [modalOpen, setModalOpen] = useState(false);
     const [loading, setLoading] = useState(false);
-    const [data, setData] = useState<any>(null);
+    const [data, setData] = useState<API.CloudResourceDiscovery | null>(null);
     const [accountId, setAccountId] = useState('');
     const [saving, setSaving] = useState(false);
     const [form] = Form.useForm();
     const [setupResultOpen, setSetupResultOpen] = useState(false);
-    const [setupResult, setSetupResult] = useState<any>(null);
+    const [setupResult, setSetupResult] = useState<API.CloudOneClickSetupResult | null>(null);
     const [permissionOpen, setPermissionOpen] = useState(false);
     const [permissionLoading, setPermissionLoading] = useState(false);
-    const [permissionData, setPermissionData] = useState<any>(null);
+    const [permissionData, setPermissionData] = useState<API.CloudPermissionCheckData | null>(null);
     const [permissionError, setPermissionError] = useState<string | null>(null);
     const [regionOpen, setRegionOpen] = useState(false);
     const [regionLoading, setRegionLoading] = useState(false);
@@ -70,7 +70,7 @@ export const useCloudDiscovery = ({
             };
             if (requestId !== discoveryRequestRef.current || form.getFieldValue('region') !== currentRegion) return;
             setData(merged);
-            const initialRecommendation = merged.cheapest || merged.recommendations?.find((item: any) => item.region === currentRegion);
+            const initialRecommendation = merged.cheapest || merged.recommendations?.find((item) => item.region === currentRegion);
             form.setFieldsValue({ region: currentRegion });
             if (initialRecommendation && initialRecommendation.region === currentRegion) {
                 form.setFieldsValue({
@@ -96,7 +96,7 @@ export const useCloudDiscovery = ({
                 return;
             }
             setSaving(true);
-            const selectedRecommendation = data?.recommendations?.find((item: any) => item.region === values.region && item.instance_type === values.default_instance_type);
+            const selectedRecommendation = data?.recommendations?.find((item) => item.region === values.region && item.instance_type === values.default_instance_type);
             await autoConfigureCloudAccount(accountId, selectedRecommendation ? {
                 ...values,
                 region: selectedRecommendation.region,
@@ -123,7 +123,7 @@ export const useCloudDiscovery = ({
             default_security_group: undefined,
             default_v_switch: undefined,
         });
-        setData((previous: any) => ({
+        setData((previous) => ({
             ...previous,
             region: targetRegion,
             images: [],
@@ -141,7 +141,7 @@ export const useCloudDiscovery = ({
                 listCloudRecommendations(accountId, undefined, targetRegion).catch(() => ({ recommendations: [], cheapest: null, warnings: [`当前地域 ${targetRegion} 价格查询失败`] })),
             ]);
             if (requestId !== discoveryRequestRef.current || form.getFieldValue('region') !== targetRegion) return;
-            setData((previous: any) => ({ ...previous, ...discovery, ...recommendations, region: targetRegion }));
+            setData((previous) => ({ ...previous, ...discovery, ...recommendations, region: targetRegion }));
             if (recommendations.cheapest?.region === targetRegion) {
                 form.setFieldValue('default_instance_type', recommendations.cheapest.instance_type);
             }

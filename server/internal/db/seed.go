@@ -78,12 +78,23 @@ func SeedArsenalFromSQLite(dbPath string) error {
 }
 
 const (
-	legacyShiroPOCMD5      = "7774baad68d35d51457514f81de51b53"
-	legacyShiroWorkflowMD5 = "02854e9cb1e8bcceb2779e6bf7507e1a"
-	activeShiroWorkflowMD5 = "fda6f982dec1b48b24738b1f32c29c1b"
-	previousShiroProbeMD5  = "b17c2311ae032f502a4fc258129e50a4"
-	activeShiroProbeMD5    = "72e331ff053fc10956c73804502c6994"
+	legacyShiroPOCMD5         = "7774baad68d35d51457514f81de51b53"
+	legacyShiroWorkflowMD5    = "02854e9cb1e8bcceb2779e6bf7507e1a"
+	activeShiroWorkflowMD5    = "fda6f982dec1b48b24738b1f32c29c1b"
+	previousShiroProbeMD5     = "29e7d2ed423ece99e8b6af4fb3688929"
+	activeShiroProbeMD5       = "a5261c8b6f33319d4b7378ffe1908988"
+	historicalShiroProbeV1MD5 = "b17c2311ae032f502a4fc258129e50a4"
+	historicalShiroProbeV2MD5 = "72e331ff053fc10956c73804502c6994"
 )
+
+func isKnownBuiltInShiroProbeMD5(hash string) bool {
+	switch hash {
+	case activeShiroProbeMD5, previousShiroProbeMD5, historicalShiroProbeV1MD5, historicalShiroProbeV2MD5:
+		return true
+	default:
+		return false
+	}
+}
 
 // prepareShiroActiveFingerprintMigration applies the built-in Shiro move only
 // when every touched artifact is still an exact known built-in. A custom POC,
@@ -115,7 +126,7 @@ func prepareShiroActiveFingerprintMigration(tx *gorm.DB, incoming []Arsenal) ([]
 		var existingActive Arsenal
 		if err := tx.Where("tenant_id = ? AND type IN ? AND file_name = ?", tenantID, ArsenalTypeAliases("active_fingerprint"), "shiro-detect.yaml").First(&existingActive).Error; err == nil {
 			hash := arsenalContentMD5(existingActive)
-			if hash != activeShiroProbeMD5 && hash != previousShiroProbeMD5 {
+			if !isKnownBuiltInShiroProbeMD5(hash) {
 				conflicts = append(conflicts, "active-fingerprints/shiro-detect.yaml is tenant-customized")
 			}
 		} else if err != gorm.ErrRecordNotFound {

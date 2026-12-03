@@ -8,31 +8,30 @@ import (
 	"testing"
 
 	"github.com/TokEat/argus/server/internal/cloud"
-	"github.com/TokEat/argus/server/internal/cloud/aliyun"
 	"github.com/TokEat/argus/server/internal/db"
 	"github.com/gin-gonic/gin"
 )
 
 type fakeCatalogProvider struct {
-	typesByStrategy map[string][]aliyun.AvailableInstanceType
+	typesByStrategy map[string][]cloud.AvailableInstanceType
 	typesErr        error
 	prices          map[string]fakePriceResult
 	strategyLog     *[]string
 }
 
 type fakePriceResult struct {
-	price *aliyun.PriceInfo
+	price *cloud.PriceInfo
 	err   error
 }
 
-func (p *fakeCatalogProvider) QueryAvailableInstanceTypes(strategy string) ([]aliyun.AvailableInstanceType, error) {
+func (p *fakeCatalogProvider) QueryAvailableInstanceTypes(strategy string) ([]cloud.AvailableInstanceType, error) {
 	if p.strategyLog != nil {
 		*p.strategyLog = append(*p.strategyLog, strategy)
 	}
 	return p.typesByStrategy[strategy], p.typesErr
 }
 
-func (p *fakeCatalogProvider) QueryPrice(instanceType, strategy string) (*aliyun.PriceInfo, error) {
+func (p *fakeCatalogProvider) QueryPrice(instanceType, strategy string) (*cloud.PriceInfo, error) {
 	result, ok := p.prices[strategy+":"+instanceType]
 	if !ok {
 		return nil, fmt.Errorf("missing price for %s:%s", strategy, instanceType)
@@ -52,12 +51,12 @@ func TestChooseOneClickInstanceTypePrefersCheapest2C2G(t *testing.T) {
 }
 
 func TestCheapestRecommendationsFallsBackToPostpaidForUnavailableSpotPrice(t *testing.T) {
-	instance := aliyun.AvailableInstanceType{ID: "ecs.e-c1m1.small", CPU: 1, MemoryGB: 1, Family: "ecs.e", Status: "WithStock"}
+	instance := cloud.AvailableInstanceType{ID: "ecs.e-c1m1.small", CPU: 1, MemoryGB: 1, Family: "ecs.e", Status: "WithStock"}
 	catalog := &fakeCatalogProvider{
-		typesByStrategy: map[string][]aliyun.AvailableInstanceType{"SpotAsPriceGo": {instance}, "NoSpot": {instance}},
+		typesByStrategy: map[string][]cloud.AvailableInstanceType{"SpotAsPriceGo": {instance}, "NoSpot": {instance}},
 		prices: map[string]fakePriceResult{
 			"SpotAsPriceGo:ecs.e-c1m1.small": {err: fmt.Errorf("spot price unavailable")},
-			"NoSpot:ecs.e-c1m1.small":        {price: &aliyun.PriceInfo{TotalHourly: 0.2, Currency: "CNY", PriceUnit: "Hour"}},
+			"NoSpot:ecs.e-c1m1.small":        {price: &cloud.PriceInfo{TotalHourly: 0.2, Currency: "CNY", PriceUnit: "Hour"}},
 		},
 	}
 	service := &CloudSetupService{CatalogFactory: func(_, _, region string) (CloudCatalog, error) {
@@ -110,10 +109,10 @@ func TestListCloudRecommendationsUsesSavedRegion(t *testing.T) {
 	oldCatalogFactory := handler.CatalogFactory
 	handler.CatalogFactory = func(_, _, region string) (CloudCatalog, error) {
 		requestedRegions = append(requestedRegions, region)
-		instance := aliyun.AvailableInstanceType{ID: "ecs.e-c1m1.small", CPU: 1, MemoryGB: 1, Family: "ecs.e", Status: "WithStock"}
+		instance := cloud.AvailableInstanceType{ID: "ecs.e-c1m1.small", CPU: 1, MemoryGB: 1, Family: "ecs.e", Status: "WithStock"}
 		return &fakeCatalogProvider{
-			typesByStrategy: map[string][]aliyun.AvailableInstanceType{"NoSpot": {instance}},
-			prices:          map[string]fakePriceResult{"NoSpot:ecs.e-c1m1.small": {price: &aliyun.PriceInfo{TotalHourly: 0.2, Currency: "CNY", PriceUnit: "Hour"}}},
+			typesByStrategy: map[string][]cloud.AvailableInstanceType{"NoSpot": {instance}},
+			prices:          map[string]fakePriceResult{"NoSpot:ecs.e-c1m1.small": {price: &cloud.PriceInfo{TotalHourly: 0.2, Currency: "CNY", PriceUnit: "Hour"}}},
 			strategyLog:     &requestedStrategies,
 		}, nil
 	}
@@ -160,10 +159,10 @@ func TestListCloudRecommendationsUsesExplicitRegionAndStrategyOverride(t *testin
 	var strategyLog []string
 	handler.CatalogFactory = func(_, _, region string) (CloudCatalog, error) {
 		requestedRegion = region
-		instance := aliyun.AvailableInstanceType{ID: "ecs.e-c1m1.small", CPU: 1, MemoryGB: 1, Family: "ecs.e", Status: "WithStock"}
+		instance := cloud.AvailableInstanceType{ID: "ecs.e-c1m1.small", CPU: 1, MemoryGB: 1, Family: "ecs.e", Status: "WithStock"}
 		return &fakeCatalogProvider{
-			typesByStrategy: map[string][]aliyun.AvailableInstanceType{"SpotAsPriceGo": {instance}},
-			prices:          map[string]fakePriceResult{"SpotAsPriceGo:ecs.e-c1m1.small": {price: &aliyun.PriceInfo{SpotPrice: 0.1, TotalHourly: 0.1, Currency: "CNY", PriceUnit: "Hour"}}},
+			typesByStrategy: map[string][]cloud.AvailableInstanceType{"SpotAsPriceGo": {instance}},
+			prices:          map[string]fakePriceResult{"SpotAsPriceGo:ecs.e-c1m1.small": {price: &cloud.PriceInfo{SpotPrice: 0.1, TotalHourly: 0.1, Currency: "CNY", PriceUnit: "Hour"}}},
 			strategyLog:     &strategyLog,
 		}, nil
 	}
@@ -185,7 +184,7 @@ func TestListCloudRecommendationsUsesExplicitRegionAndStrategyOverride(t *testin
 
 func TestCheapestRecommendationsReturnsEmptyWhenNoCandidates(t *testing.T) {
 	service := &CloudSetupService{CatalogFactory: func(_, _, _ string) (CloudCatalog, error) {
-		return &fakeCatalogProvider{typesByStrategy: map[string][]aliyun.AvailableInstanceType{"NoSpot": {}}}, nil
+		return &fakeCatalogProvider{typesByStrategy: map[string][]cloud.AvailableInstanceType{"NoSpot": {}}}, nil
 	}}
 	result, err := service.CheapestRecommendations(&db.CloudAccount{}, "ak", "sk", "cn-empty", "NoSpot")
 	if err != nil {

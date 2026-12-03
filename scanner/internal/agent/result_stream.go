@@ -43,12 +43,12 @@ func reconnectBackoff(attempt int) time.Duration {
 // 重连期间 Send 阻塞即对引擎形成反压。所有帧先落 WAL，重连成功后从第 0 帧重放
 // （服务端结果写入幂等，重复帧只 upsert）。
 type resilientResultStream struct {
-	open      func() (grpc.ClientStreamingClient[pb.ScanResult, pb.Ack], error)
-	wal       *resultWAL
-	stopCh    <-chan struct{}
-	backoff   func(attempt int) time.Duration
-	stream    grpc.ClientStreamingClient[pb.ScanResult, pb.Ack]
-	terminal  error
+	open     func() (grpc.ClientStreamingClient[pb.ScanResult, pb.Ack], error)
+	wal      *resultWAL
+	stopCh   <-chan struct{}
+	backoff  func(attempt int) time.Duration
+	stream   grpc.ClientStreamingClient[pb.ScanResult, pb.Ack]
+	terminal error
 }
 
 // newResilientResultStream 构造发送端；open 由调用方提供（内部带好 token 元数据与 ctx）。
@@ -141,6 +141,13 @@ func (s *resilientResultStream) reconnect() (grpc.ClientStreamingClient[pb.ScanR
 	}
 	var lastErr error
 	for attempt := 1; attempt <= maxReconnectAttempts; attempt++ {
+		// 停机优先：select 在多个 case 同时就绪时随机选择，退避已到期时
+		// 仅靠下面的 select 会在停机后继续重连，因此先非阻塞检查 stopCh。
+		select {
+		case <-s.stopCh:
+			return nil, errResultStreamStopped
+		default:
+		}
 		select {
 		case <-s.stopCh:
 			return nil, errResultStreamStopped

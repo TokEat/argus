@@ -148,18 +148,14 @@ func mcpRuleDebugActiveFingerprint(c *gin.Context, req mcpRuleDebugRequest) {
 }
 
 func mcpValidateActiveFingerprintDebugAgent(c *gin.Context, tenantID, agentID string) bool {
-	var node db.Node
-	if err := scopedNodeQuery(tenantID).Where("agent_id = ? AND status = ?", agentID, "Alive").First(&node).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "agent is not alive in this tenant"})
-		return false
-	}
-	tags := map[string]string{}
-	if err := json.Unmarshal([]byte(node.Tags), &tags); err != nil || tags["behavior_probe"] != "v1" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "agent does not advertise behavior_probe=v1"})
-		return false
-	}
-	if !routerRuntime().NotifyHub.IsAgentOnline(agentID) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "agent subscribe stream is offline"})
+	if status, err := validateOnlineDebugNode(tenantID, agentID, func(node db.Node) error {
+		tags := map[string]string{}
+		if err := json.Unmarshal([]byte(node.Tags), &tags); err != nil || tags["behavior_probe"] != "v1" {
+			return errString("agent does not advertise behavior_probe=v1")
+		}
+		return nil
+	}); err != nil {
+		c.JSON(status, gin.H{"error": err.Error()})
 		return false
 	}
 	return true

@@ -23,7 +23,7 @@ interface CloudInstanceCreateModalProps {
     availableTypes: InstanceType[];
     typesLoading: boolean;
     selectedInstanceType: string;
-    priceData: any;
+    priceData: API.CloudPriceQuote | null;
     priceLoading: boolean;
     onSubmit: () => void;
     onCancel: () => void;

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -369,4 +370,40 @@ func TestAddResultAsyncSinglePacketKeepsPlainRequestResponse(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 		t.Fatal("expected vulnerability for single-step nuclei payload")
 	}
+}
+
+func TestAddResultAsyncDropsOrphanSubTaskWithoutDefaultTenantFallback(t *testing.T) {
+	store := setupRuleCatalogSyncTestDB(t)
+	if err := store.AutoMigrate(&SubTask{}); err != nil {
+		t.Fatalf("migrate SubTask: %v", err)
+	}
+	drainResultBuffers(t)
+
+	AddResultAsync("nonexistent-orphan-subtask", "Nuclei", `{"target":"https://orphan.example.test","plugin":"demo","severity":"high"}`)
+	select {
+	case vuln := <-vulnBuffer2:
+		t.Fatalf("orphan subtask must not be routed into default tenant: %+v", vuln)
+	default:
+	}
+	if _, cached := taskOwnerCache.Load("nonexistent-orphan-subtask"); cached {
+		t.Fatal("orphan subtask must not poison taskOwnerCache")
+	}
+}
+
+func TestRetryEligibleAtConcurrentSafety(t *testing.T) {
+	now := time.Now().UTC()
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for j := 1; j <= 50; j++ {
+				got := RetryEligibleAt((worker+j)%5+1, now)
+				if !got.After(now) {
+					t.Errorf("expected retry eligible time after now, got %v", got)
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
 }
