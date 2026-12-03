@@ -692,8 +692,20 @@ func TestOneClickSetupFailsWhenRequiredAgentArtifactIsUnavailable(t *testing.T) 
 	}
 }
 
+// chdirWithReleaseDir isolates OSS upload tests in a temp cwd that contains
+// the ./release directory the handler requires; the fake uploader supplies
+// the upload results, so the directory content is irrelevant.
+func chdirWithReleaseDir(t *testing.T) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("release", 0o755); err != nil {
+		t.Fatalf("create release dir: %v", err)
+	}
+}
+
 func TestUploadAgentToOSSFailsWhenRequiredArtifactMissing(t *testing.T) {
 	ensureCloudHandlerTestFactories()
+	chdirWithReleaseDir(t)
 	fakeUploader = &fakeOSSUploader{
 		uploadResults: []cloud.OSSUploadResult{
 			{
@@ -742,6 +754,7 @@ func TestUploadAgentToOSSFailsWhenRequiredArtifactMissing(t *testing.T) {
 
 func TestUploadAgentToOSSSucceedsWhenRequiredArtifactUploadedWithNonCriticalFailure(t *testing.T) {
 	ensureCloudHandlerTestFactories()
+	chdirWithReleaseDir(t)
 	fakeUploader = &fakeOSSUploader{
 		uploadResults: []cloud.OSSUploadResult{
 			{
