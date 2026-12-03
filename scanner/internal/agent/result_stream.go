@@ -141,6 +141,13 @@ func (s *resilientResultStream) reconnect() (grpc.ClientStreamingClient[pb.ScanR
 	}
 	var lastErr error
 	for attempt := 1; attempt <= maxReconnectAttempts; attempt++ {
+		// 停机优先：select 在多个 case 同时就绪时随机选择，退避已到期时
+		// 仅靠下面的 select 会在停机后继续重连，因此先非阻塞检查 stopCh。
+		select {
+		case <-s.stopCh:
+			return nil, errResultStreamStopped
+		default:
+		}
 		select {
 		case <-s.stopCh:
 			return nil, errResultStreamStopped
