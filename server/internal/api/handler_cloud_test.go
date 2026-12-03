@@ -703,6 +703,29 @@ func chdirWithReleaseDir(t *testing.T) {
 	}
 }
 
+// seedOSSUploadAccount stores a fake-review cloud account with OSS configured.
+func seedOSSUploadAccount(t *testing.T, id string) db.CloudAccount {
+	t.Helper()
+	store := setupCloudHandlerTestDB(t)
+	akID, err := cloud.EncryptSecret("ak")
+	if err != nil {
+		t.Fatalf("encrypt ak: %v", err)
+	}
+	akSecret, err := cloud.EncryptSecret("sk")
+	if err != nil {
+		t.Fatalf("encrypt sk: %v", err)
+	}
+	account := db.CloudAccount{
+		ID: id, TenantID: "default", Name: "fake", Provider: "fake-review",
+		AccessKeyID: akID, AccessKeySecret: akSecret, Region: "cn-test",
+		OSSBucket: "bucket", OSSEndpoint: "endpoint",
+	}
+	if err := store.Create(&account).Error; err != nil {
+		t.Fatalf("seed account: %v", err)
+	}
+	return account
+}
+
 func TestUploadAgentToOSSFailsWhenRequiredArtifactMissing(t *testing.T) {
 	ensureCloudHandlerTestFactories()
 	chdirWithReleaseDir(t)
@@ -716,29 +739,7 @@ func TestUploadAgentToOSSFailsWhenRequiredArtifactMissing(t *testing.T) {
 		},
 	}
 
-	store := setupCloudHandlerTestDB(t)
-	akID, err := cloud.EncryptSecret("ak")
-	if err != nil {
-		t.Fatalf("encrypt ak: %v", err)
-	}
-	akSecret, err := cloud.EncryptSecret("sk")
-	if err != nil {
-		t.Fatalf("encrypt sk: %v", err)
-	}
-	account := db.CloudAccount{
-		ID:              "ca-upload",
-		TenantID:        "default",
-		Name:            "fake",
-		Provider:        "fake-review",
-		AccessKeyID:     akID,
-		AccessKeySecret: akSecret,
-		Region:          "cn-test",
-		OSSBucket:       "bucket",
-		OSSEndpoint:     "endpoint",
-	}
-	if err := store.Create(&account).Error; err != nil {
-		t.Fatalf("seed account: %v", err)
-	}
+	account := seedOSSUploadAccount(t, "ca-upload")
 
 	ctx, recorder := newTenantContext(http.MethodPost, "/cloud/accounts/"+account.ID+"/oss/upload")
 	ctx.Params = gin.Params{{Key: "id", Value: account.ID}}
@@ -771,29 +772,7 @@ func TestUploadAgentToOSSSucceedsWhenRequiredArtifactUploadedWithNonCriticalFail
 		},
 	}
 
-	store := setupCloudHandlerTestDB(t)
-	akID, err := cloud.EncryptSecret("ak")
-	if err != nil {
-		t.Fatalf("encrypt ak: %v", err)
-	}
-	akSecret, err := cloud.EncryptSecret("sk")
-	if err != nil {
-		t.Fatalf("encrypt sk: %v", err)
-	}
-	account := db.CloudAccount{
-		ID:              "ca-upload-partial",
-		TenantID:        "default",
-		Name:            "fake",
-		Provider:        "fake-review",
-		AccessKeyID:     akID,
-		AccessKeySecret: akSecret,
-		Region:          "cn-test",
-		OSSBucket:       "bucket",
-		OSSEndpoint:     "endpoint",
-	}
-	if err := store.Create(&account).Error; err != nil {
-		t.Fatalf("seed account: %v", err)
-	}
+	account := seedOSSUploadAccount(t, "ca-upload-partial")
 
 	ctx, recorder := newTenantContext(http.MethodPost, "/cloud/accounts/"+account.ID+"/oss/upload")
 	ctx.Params = gin.Params{{Key: "id", Value: account.ID}}
