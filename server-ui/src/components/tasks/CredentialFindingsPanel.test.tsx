@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +28,9 @@ describe('CredentialFindingsPanel', () => {
         expect(await screen.findByText('ad***')).toBeInTheDocument();
         expect(screen.getByText('••••••••')).toBeInTheDocument();
         expect(screen.queryByText('example-secret')).not.toBeInTheDocument();
+        // 行数据先于 loading=false 渲染；Spin 遮罩（.ant-spin-blur）期间按钮
+        // pointer-events: none，慢 CI 上会命中该窗口，需等 loading 结束再点击。
+        await waitFor(() => expect(document.querySelector('.ant-spin-blur')).toBeNull());
 
         await user.click(screen.getByRole('button', { name: /审计揭示/ }));
         expect(await screen.findByText('example-secret')).toBeInTheDocument();
